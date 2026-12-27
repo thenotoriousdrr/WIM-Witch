@@ -1,6 +1,6 @@
 ﻿<#PSScriptInfo
 
-.VERSION 3.4.6
+.VERSION 3.8.0
 
 .GUID ee1ba506-ac68-45f8-9f37-4555f1902353
 
@@ -12,9 +12,9 @@
 
 .TAGS WIM,Servicing,Offline Image Servicing
 
-.LICENSEURI
+.LICENSEURI https://github.com/thenotoriousdrr/WIM-Witch/blob/master/LICENSE
 
-.PROJECTURI
+.PROJECTURI https://github.com/thenotoriousdrr/WIM-Witch
 
 .ICONURI
 
@@ -26,6 +26,16 @@
 
 .RELEASENOTES
 
+Patch Paladin integration: loaded at startup from the installed module, or from C:\PatchPaladin.
+The Update Catalog dropdown uses Patch Paladin; the legacy Install / Update button is disabled.
+Windows 11 24H2, 25H2 and 26H2 update downloads added (x64 only).
+LCU downloads now publish verified KB JSON metadata and retain every Catalog checkpoint MSU.
+LCU servicing validates the saved set and targets only its identified target MSU.
+StartComponentCleanup runs after Windows updates and before .Net 3.5, .Net updates and OneDrive, without ResetBase.
+Windows 11 21H2/22H2/23H2 checkboxes are hidden; remaining versions are aligned left.
+OneDrive downloads compare remote and local versions and verify replacements before publishing.
+Windows 11 Inbox Apps media can be imported and reinstalled after language packs are added.
+
 .PRIVATEDATA
 
 #>
@@ -36,6 +46,36 @@
  Image (WIM) files and ISOs. It can also create WIM configuration templates and
  apply them either with the GUI or programatically for bulk creation. WIM Witch
  works as a stand alone tool, as well as integrating with Configuration Manager
+
+-version 3.8.0
+Patch Paladin replaces OSDSUS and OSDUpdate as the stand alone update source, and is loaded at startup
+Support for downloading Win11 24H2, 25H2 and 26H2 updates (x64 only)
+Cumulative updates include all required checkpoint updates and are validated before being applied
+Added component cleanup after Windows updates to reduce WIM size
+Added the total build time to the log
+Added an image check before the WIM is saved, with a report in the target folder. Command line builds that don't pass exit with code 1
+Check for updates when running now works with Patch Paladin, and stops the build if the check fails
+Added the name of each downloaded update file, Patch Paladin warnings, and other messages that only showed in the console, to the log
+Added Language Pack and Feature On Demand ISO downloads, and support for local ISOs
+Added Inbox Apps import, and reinstallation of the apps after language packs are added
+Added default language selection on the Customizations tab
+Added Win11 23H2, 24H2, 25H2 and 26H2 to App Removal, which no longer depends on app versions
+Existing FoD and Inbox Apps imports are detected before being replaced
+OneDrive client is only downloaded, and copied to the image, when it is newer. The 32-bit client is only downloaded for Win10 1809
+Bug fix for the OneDrive client not updating on Win11 versions newer than 22H2
+Configs that can't be loaded, or are missing required Inbox Apps, are no longer built from the command line
+Added a prompt to select a WIM before choosing language packs, FoDs, LXPs or apps to remove
+Bug fix for canceling app selection clearing the previous selection
+Bug fix for File Explorer opening when an ISO is mounted for LP, FoD or Inbox Apps imports
+Bug fix for the ISO staying mounted when importing .Net binaries fails
+Added 23H2, 24H2, 25H2 and 26H2 to -Win11Version. "all" downloads 24H2, 25H2 and 26H2
+Bug fix for -Win11Version only working with -Win10Version, and downloading nothing for "all" and 22H2
+Removed the unused status boxes from the Make It So tab
+The Update Catalog tab shows the installed version of Patch Paladin, and no longer shows OSDUpdate or OSDSUS
+
+-version 3.4.7
+Deprecated all EOL Windows 10 versions (20H2, 21H1, 21H2, 22H2, 2004, 1909, 1903, 1803, 1709)
+Only Windows 10 1809 LTSC remains supported
 
 -version 3.4.5
 Fix Win10 22H2 check box label on Updates tab
@@ -159,12 +199,12 @@ Param(
     [parameter(mandatory = $false, HelpMessage = "Enable Downloading Updates")] 
     [switch]$DownloadUpdates,
   
-    [parameter(mandatory = $false, HelpMessage = "Win10 Version")] 
-    [ValidateSet("all", "1809","20H2","21H1","21H2","22H2")] 
+    [parameter(mandatory = $false, HelpMessage = "Win10 Version (LTSC only)")] 
+    [ValidateSet("1809")] 
     [string]$Win10Version = "none",
 
     [parameter(mandatory = $false, HelpMessage = "Win11 Version")] 
-    [ValidateSet("all","21H2","22H2")] 
+    [ValidateSet("all","21H2","22H2","23H2","24H2","25H2","26H2")] 
     [string]$Win11Version = "none",
 
     [parameter(mandatory = $false, HelpMessage = "Windows Server 2016")] 
@@ -191,7 +231,7 @@ Param(
  
 )
 
-$WWScriptVer = "3.4.6"
+$WWScriptVer = "3.8.0"
 
 #Your XAML goes here :)
 $inputXML = @"
@@ -220,18 +260,22 @@ $inputXML = @"
                     <Button x:Name="ImportBDJ" Content="Tell Me a Dad Joke" HorizontalAlignment="Left" Margin="639,383,0,0" VerticalAlignment="Top" Width="109" Visibility="Hidden"/>
                 </Grid>
             </TabItem>
-            <TabItem Header="Import LP+FOD" Margin="0" MinWidth="100">
+            <TabItem Header="Import LP+FOD+IA" Margin="0" MinWidth="100">
                 <Grid>
                     <TextBox x:Name="ImportOtherTBPath" HorizontalAlignment="Left" Height="23" Margin="49,92,0,0" TextWrapping="Wrap" Text="path to source" VerticalAlignment="Top" Width="339" IsEnabled="False"/>
                     <Button x:Name="ImportOtherBSelectPath" Content="Select" HorizontalAlignment="Left" Margin="413,94,0,0" VerticalAlignment="Top" Width="75"/>
+                    <!-- <Button x:Name="ImportOtherBDownload" Content="Download ISO" HorizontalAlignment="Left" Margin="516,51,0,0" VerticalAlignment="Top" Width="180" IsEnabled="False"/> -->
+                    <Button x:Name="ImportOtherBDownloadUse" Content="Download and use source" HorizontalAlignment="Left" Margin="516,92,0,0" VerticalAlignment="Top" Width="180" IsEnabled="False"/>
+                    <Button x:Name="ImportOtherBLocalISO" Content="Use local ISO" HorizontalAlignment="Left" Margin="516,133,0,0" VerticalAlignment="Top" Width="180" IsEnabled="False"/>
+                    <TextBlock x:Name="ImportOtherMediaStatus" HorizontalAlignment="Left" Margin="516,177,0,0" TextWrapping="Wrap" VerticalAlignment="Top" Width="210" Text=""/>
                     <TextBlock HorizontalAlignment="Left" Margin="49,130,0,0" TextWrapping="Wrap" Text="Selected items" VerticalAlignment="Top"/>
                     <ComboBox x:Name="ImportOtherCBWinOS" HorizontalAlignment="Left" Margin="228,51,0,0" VerticalAlignment="Top" Width="120"/>
-                    <ComboBox x:Name="ImportOtherCBWinVer" HorizontalAlignment="Left" Margin="371,50,0,0" VerticalAlignment="Top" Width="120"/>
+                    <ComboBox x:Name="ImportOtherCBWinVer" HorizontalAlignment="Left" Margin="371,51,0,0" VerticalAlignment="Top" Width="120"/>
                     <Button x:Name="ImportOtherBImport" Content="Import" HorizontalAlignment="Left" Margin="417,317,0,0" VerticalAlignment="Top" Width="75"/>
                     <ComboBox x:Name="ImportOtherCBType" HorizontalAlignment="Left" Margin="51,51,0,0" VerticalAlignment="Top" Width="160"/>
-                    <TextBlock HorizontalAlignment="Left" Margin="51,26,0,0" TextWrapping="Wrap" Text="Object Type" VerticalAlignment="Top"/>
+                    <TextBlock HorizontalAlignment="Left" Margin="51,32,0,0" TextWrapping="Wrap" Text="Object Type" VerticalAlignment="Top"/>
                     <TextBlock HorizontalAlignment="Left" Margin="230,32,0,0" TextWrapping="Wrap" Text="Windows OS" VerticalAlignment="Top"/>
-                    <TextBlock HorizontalAlignment="Left" Margin="372,31,0,0" TextWrapping="Wrap" Text="Version" VerticalAlignment="Top"/>
+                    <TextBlock HorizontalAlignment="Left" Margin="372,32,0,0" TextWrapping="Wrap" Text="Version" VerticalAlignment="Top"/>
                     <ListBox x:Name="ImportOtherLBList" HorizontalAlignment="Left" Height="149" Margin="49,151,0,0" VerticalAlignment="Top" Width="442"/>
 
                 </Grid>
@@ -321,12 +365,12 @@ $inputXML = @"
             <TabItem Header="Update Catalog" Height="20" MinWidth="100" Margin="-2,0,-2,0" VerticalAlignment="Top">
                 <Grid>
                     <ComboBox x:Name="USCBSelectCatalogSource"  HorizontalAlignment="Left" Margin="26,48,0,0" VerticalAlignment="Top" Width="160" />
-                    <TextBlock HorizontalAlignment="Left" Margin="91,275,0,0" TextWrapping="Wrap" Text="Installed version " VerticalAlignment="Top"/>
-                    <TextBox x:Name="UpdatesOSDBVersion" HorizontalAlignment="Left" Height="23" Margin="91,297,0,0" TextWrapping="Wrap" VerticalAlignment="Top" Width="120" IsEnabled="False"/>
-                    <Button x:Name="UpdateOSDBUpdateButton" Content="Install / Update" HorizontalAlignment="Left" Margin="218,362,0,0" VerticalAlignment="Top" Width="120"/>
+                    <TextBlock HorizontalAlignment="Left" Margin="106,275,0,0" TextWrapping="Wrap" Text="Installed version " VerticalAlignment="Top"/>
+                    <TextBox x:Name="UpdatesPatchPaladinVersion" HorizontalAlignment="Left" Height="23" Margin="106,296,0,0" TextWrapping="Wrap" VerticalAlignment="Top" Width="105" IsEnabled="False"/>
+                    <Button x:Name="UpdateOSDBUpdateButton" Content="Install / Update" HorizontalAlignment="Left" Margin="218,330,0,0" VerticalAlignment="Top" Width="120"/>
                     <TextBlock HorizontalAlignment="Left" Height="42" Margin="31,85,0,0" TextWrapping="Wrap" Text="Select which versions of Windows to download current patches for. Downloading will also purge superseded updates." VerticalAlignment="Top" Width="335"/>
                     <CheckBox x:Name="UpdatesW10_1903" Content="1903" HorizontalAlignment="Left" Margin="67,183,0,0" VerticalAlignment="Top" IsEnabled="False" Visibility="Hidden"/>
-                    <CheckBox x:Name="UpdatesW10_1809" Content="1809" HorizontalAlignment="Left" Margin="282,190,0,0" VerticalAlignment="Top" IsEnabled="False"/>
+                    <CheckBox x:Name="UpdatesW10_1809" Content="1809" HorizontalAlignment="Left" Margin="58,190,0,0" VerticalAlignment="Top" IsEnabled="False"/>
                     <CheckBox x:Name="UpdatesW10_1803" Content="1803" HorizontalAlignment="Left" Margin="194,182,0,0" VerticalAlignment="Top" IsEnabled="False" Visibility="Hidden"/>
                     <CheckBox x:Name="UpdatesW10_1709" Content="1709" HorizontalAlignment="Left" Margin="251,182,0,0" VerticalAlignment="Top" IsEnabled="False" Visibility="Hidden"/>
                     <Button x:Name="UpdatesDownloadNewButton" Content="Download" HorizontalAlignment="Left" Margin="291,239,0,0" VerticalAlignment="Top" Width="75"/>
@@ -335,10 +379,7 @@ $inputXML = @"
                     <TextBlock x:Name="UpdatesOSDBOutOfDateTextBlock" HorizontalAlignment="Left" Margin="417,364,0,0" TextWrapping="Wrap" Text="A software update module is out of date. Please click the &quot;Install / Update&quot; button to update it." VerticalAlignment="Top" RenderTransformOrigin="0.493,0.524" Width="321" Visibility="Hidden"  />
                     <TextBlock x:Name="UpdatesOSDBSupercededExistTextBlock" HorizontalAlignment="Left" Margin="417,328,0,0" TextWrapping="Wrap" Text="Superceded updates discovered. Please select the versions of Windows 10 you are supporting and click &quot;Update&quot;" VerticalAlignment="Top" Width="375" Visibility="Hidden" />
                     <TextBlock x:Name="UpdatesOSDBClosePowerShellTextBlock" HorizontalAlignment="Left" Margin="417,292,0,0" TextWrapping="Wrap" Text="Please close all PowerShell windows, including WIM Witch, then relaunch app to continue" VerticalAlignment="Top" RenderTransformOrigin="0.493,0.524" Width="321" Visibility="Hidden"/>
-                    <TextBlock HorizontalAlignment="Left" Margin="24,297,0,0" TextWrapping="Wrap" Text="OSDUpdate" VerticalAlignment="Top"/>
-                    <TextBlock HorizontalAlignment="Left" Margin="26,334,0,0" TextWrapping="Wrap" Text="OSDSUS" VerticalAlignment="Top"/>
-                    <TextBox x:Name="UpdatesOSDSUSVersion" HorizontalAlignment="Left" Height="23" Margin="91,330,0,0" TextWrapping="Wrap" VerticalAlignment="Top" Width="120" IsEnabled="False"/>
-                    <TextBox x:Name="UpdatesOSDSUSCurrentVerTextBox" HorizontalAlignment="Left" Height="23" Margin="218,330,0,0" TextWrapping="Wrap" VerticalAlignment="Top" Width="120" IsEnabled="False"/>
+                    <TextBlock HorizontalAlignment="Left" Margin="24,299,0,0" TextWrapping="Wrap" Text="Patch Paladin" VerticalAlignment="Top"/>
                     <CheckBox x:Name="UpdatesW10Main" Content="Windows 10" HorizontalAlignment="Left" Margin="46,172,0,0" VerticalAlignment="Top"/>
                     <CheckBox x:Name="UpdatesS2016" Content="Windows Server 2016" HorizontalAlignment="Left" Margin="44,251,0,0" VerticalAlignment="Top"/>
                     <CheckBox x:Name="UpdatesS2019" Content="Windows Server 2019" HorizontalAlignment="Left" Margin="44,232,0,0" VerticalAlignment="Top"/>
@@ -348,14 +389,23 @@ $inputXML = @"
                     <TextBlock HorizontalAlignment="Left" Margin="391,35,0,0" TextWrapping="Wrap" Text="Download Additional Update Types" VerticalAlignment="Top"/>
                     <CheckBox x:Name="UpdatesCBEnableOptional" Content="Optional Updates" HorizontalAlignment="Left" Margin="421,55,0,0" VerticalAlignment="Top"/>
                     <CheckBox x:Name="UpdatesCBEnableDynamic" Content="Dynamic Updates" HorizontalAlignment="Left" Margin="421,77,0,0" VerticalAlignment="Top"/>
-                    <CheckBox x:Name="UpdatesW10_20H2" Content="20H2" HorizontalAlignment="Left" Margin="225,190,0,0" VerticalAlignment="Top" IsEnabled="False"/>
-                    <CheckBox x:Name="UpdatesW10_21h1" Content="21H1" HorizontalAlignment="Left" Margin="169,190,0,0" VerticalAlignment="Top" IsEnabled="False"/>
+
                     <CheckBox x:Name="UpdatesW11Main" Content="Windows 11" HorizontalAlignment="Left" Margin="46,135,0,0" VerticalAlignment="Top"/>
                     <CheckBox x:Name="UpdatesS2022" Content="Windows Server 2022" HorizontalAlignment="Left" Margin="44,215,0,0" VerticalAlignment="Top"/>
-                    <CheckBox x:Name="UpdatesW10_21h2" Content="21H2" HorizontalAlignment="Left" Margin="112,190,0,0" VerticalAlignment="Top" IsEnabled="False"/>
-                    <CheckBox x:Name="UpdatesW11_22h2" Content="22H2" HorizontalAlignment="Left" Margin="58,153,0,0" VerticalAlignment="Top" IsEnabled="False"/>
-                    <CheckBox x:Name="UpdatesW11_21h2" Content="21H2" HorizontalAlignment="Left" Margin="111,153,0,0" VerticalAlignment="Top" IsEnabled="False"/>
-                    <CheckBox x:Name="UpdatesW10_22h2" Content="22H2" HorizontalAlignment="Left" Margin="58,190,0,0" VerticalAlignment="Top" IsEnabled="False"/>
+                    <!-- <CheckBox x:Name="UpdatesW11_22h2" Content="22H2" HorizontalAlignment="Left" Margin="58,153,0,0" VerticalAlignment="Top" IsEnabled="False"/> -->
+                    <CheckBox x:Name="UpdatesW11_22h2" Content="22H2" HorizontalAlignment="Left" Margin="58,153,0,0" VerticalAlignment="Top" IsEnabled="False" Visibility="Hidden"/>
+                    <!-- <CheckBox x:Name="UpdatesW11_21h2" Content="21H2" HorizontalAlignment="Left" Margin="111,153,0,0" VerticalAlignment="Top" IsEnabled="False"/> -->
+                    <CheckBox x:Name="UpdatesW11_21h2" Content="21H2" HorizontalAlignment="Left" Margin="111,153,0,0" VerticalAlignment="Top" IsEnabled="False" Visibility="Hidden"/>
+                    <!-- <CheckBox x:Name="UpdatesW11_23h2" Content="23H2" HorizontalAlignment="Left" Margin="164,153,0,0" VerticalAlignment="Top" IsEnabled="False"/> -->
+                    <CheckBox x:Name="UpdatesW11_23h2" Content="23H2" HorizontalAlignment="Left" Margin="164,153,0,0" VerticalAlignment="Top" IsEnabled="False" Visibility="Hidden"/>
+                    <!-- <CheckBox x:Name="UpdatesW11_24h2" Content="24H2" HorizontalAlignment="Left" Margin="217,153,0,0" VerticalAlignment="Top" IsEnabled="False"/> -->
+                    <CheckBox x:Name="UpdatesW11_24h2" Content="24H2" HorizontalAlignment="Left" Margin="58,153,0,0" VerticalAlignment="Top" IsEnabled="False"/>
+                    <!-- <CheckBox x:Name="UpdatesW11_25h2" Content="25H2" HorizontalAlignment="Left" Margin="270,153,0,0" VerticalAlignment="Top" IsEnabled="False"/> -->
+                    <CheckBox x:Name="UpdatesW11_25h2" Content="25H2" HorizontalAlignment="Left" Margin="111,153,0,0" VerticalAlignment="Top" IsEnabled="False"/>
+                    <!-- <CheckBox x:Name="UpdatesW11_26h1" Content="26H1" HorizontalAlignment="Left" Margin="323,153,0,0" VerticalAlignment="Top" IsEnabled="False"/> -->
+                    <!-- <CheckBox x:Name="UpdatesW11_26h1" Content="26H1" HorizontalAlignment="Left" Margin="164,153,0,0" VerticalAlignment="Top" IsEnabled="False"/> -->
+                    <!-- <CheckBox x:Name="UpdatesW11_26h2" Content="26H2" HorizontalAlignment="Left" Margin="376,153,0,0" VerticalAlignment="Top" IsEnabled="False"/> -->
+                    <CheckBox x:Name="UpdatesW11_26h2" Content="26H2" HorizontalAlignment="Left" Margin="164,153,0,0" VerticalAlignment="Top" IsEnabled="False"/>
                 </Grid>
             </TabItem>
             <TabItem Header="Customizations" Height="20" MinWidth="100">
@@ -372,8 +422,11 @@ $inputXML = @"
                     <Button x:Name="CustomBLEPSelect" Content="Select" HorizontalAlignment="Left" Margin="251,212,0,0" VerticalAlignment="Top" Width="132" IsEnabled="False"/>
                     <ListBox x:Name="CustomLBLEP" HorizontalAlignment="Left" Height="137" Margin="29,258,0,0" VerticalAlignment="Top" Width="355"/>
                     <TextBlock HorizontalAlignment="Left" Margin="32,237,0,0" TextWrapping="Wrap" Text="Selected LXP's" VerticalAlignment="Top" Width="206"/>
+                    <TextBlock HorizontalAlignment="Left" Margin="418,22,0,0" Text="Default language" VerticalAlignment="Top"/>
+                    <ComboBox x:Name="CustomCBDefaultLanguage" HorizontalAlignment="Left" Margin="520,18,0,0" VerticalAlignment="Top" Width="150"/>
                     <CheckBox x:Name="MISDotNetCheckBox" Content="Inject .Net 3.5" HorizontalAlignment="Left" Margin="418,49,0,0" VerticalAlignment="Top"/>
                     <CheckBox x:Name="MISOneDriveCheckBox" Content="Update OneDrive client" HorizontalAlignment="Left" Margin="418,74,0,0" VerticalAlignment="Top"/>
+                    <CheckBox x:Name="CustomCBInboxApps" Content="Reinstall Inbox Apps for added languages" HorizontalAlignment="Left" Margin="418,99,0,0" VerticalAlignment="Top"/>
                     <CheckBox x:Name="UpdatesEnableCheckBox" Content="Enable Updates" HorizontalAlignment="Left" Margin="580,49,0,0" VerticalAlignment="Top" ClickMode="Press"/>
                     <Button x:Name="CustomBLangPacksRemove" Content="Remove" HorizontalAlignment="Left" Margin="251,49,0,0" VerticalAlignment="Top" Width="132" IsEnabled="False"/>
                     <Button x:Name="CustomBLEPSRemove" Content="Remove" HorizontalAlignment="Left" Margin="251,235,0,0" VerticalAlignment="Top" Width="132" IsEnabled="False"/>
@@ -435,26 +488,19 @@ $inputXML = @"
                     <CheckBox x:Name="MISCBCheckForUpdates" Margin="544,19,15,376" Content="Check for updates when running" />
                     <Button x:Name="MISFolderButton" Content="Select" HorizontalAlignment="Left" Margin="444,144,0,0" VerticalAlignment="Top" Width="75" RenderTransformOrigin="0.39,-2.647"/>
                     <TextBox x:Name="MISWimNameTextBox" HorizontalAlignment="Left" Height="25" Margin="20,85,0,0" TextWrapping="Wrap" Text="Enter Target WIM Name" VerticalAlignment="Top" Width="500"/>
-                    <TextBox x:Name="MISDriverTextBox" HorizontalAlignment="Left" Height="23" Margin="658,345,0,0" TextWrapping="Wrap" Text="Driver Y/N" VerticalAlignment="Top" Width="120" IsEnabled="False"/>
-                    <Label Content="Driver injection?" HorizontalAlignment="Left" Height="30" Margin="551,343,0,0" VerticalAlignment="Top" Width="101"/>
-                    <TextBox x:Name="MISJSONTextBox" HorizontalAlignment="Left" Height="23" Margin="658,374,0,0" TextWrapping="Wrap" Text="JSON Select Y/N" VerticalAlignment="Top" Width="120" IsEnabled="False"/>
-                    <Label Content="JSON injection?" HorizontalAlignment="Left" Margin="551,372,0,0" VerticalAlignment="Top" Width="102"/>
                     <TextBox x:Name="MISWimFolderTextBox" HorizontalAlignment="Left" Height="23" Margin="20,115,0,0" TextWrapping="Wrap" Text="$PSScriptRoot\CompletedWIMs" VerticalAlignment="Top" Width="500"/>
-                    <TextBlock HorizontalAlignment="Left" Margin="20,20,0,0" TextWrapping="Wrap" Text="Enter a name, and select a destination forlder, for the  image to be created. Once complete, and build parameters verified, click &quot;Make it so!&quot; to start the build." VerticalAlignment="Top" Height="60" Width="353"/>
+                    <TextBlock HorizontalAlignment="Left" Margin="20,20,0,0" TextWrapping="Wrap" Text="Enter a name, and select a destination folder, for the image to be created. Once complete, and build parameters verified, click &quot;Make it so!&quot; to start the build." VerticalAlignment="Top" Height="60" Width="353"/>
                     <Button x:Name="MISMakeItSoButton" Content="Make it so!" HorizontalAlignment="Left" Margin="400,20,0,0" VerticalAlignment="Top" Width="120" Height="29" FontSize="16"/>
                     <TextBox x:Name="MISMountTextBox" HorizontalAlignment="Left" Height="25" Margin="19,191,0,0" TextWrapping="Wrap" Text="$PSScriptRoot\Mount" VerticalAlignment="Top" Width="500" IsEnabled="False"/>
                     <Label Content="Mount Path" HorizontalAlignment="Left" Margin="19,166,0,0" VerticalAlignment="Top" Height="25" Width="100"/>
                     <Button x:Name="MISMountSelectButton" Content="Select" HorizontalAlignment="Left" Margin="444,221,0,0" VerticalAlignment="Top" Width="75" Height="25"/>
-                    <Label Content="Update injection?" HorizontalAlignment="Left" Margin="551,311,0,0" VerticalAlignment="Top" Width="109"/>
-                    <TextBox x:Name="MISUpdatesTextBox" HorizontalAlignment="Left" Height="23" Margin="658,314,0,0" TextWrapping="Wrap" Text="Updates Y/N" VerticalAlignment="Top" Width="120" RenderTransformOrigin="0.171,0.142" IsEnabled="False"/>
-                    <Label Content="App removal?" HorizontalAlignment="Left" Margin="551,280,0,0" VerticalAlignment="Top" Width="109"/>
-                    <TextBox x:Name="MISAppxTextBox" HorizontalAlignment="Left" Height="23" Margin="658,283,0,0" TextWrapping="Wrap" Text="Updates Y/N" VerticalAlignment="Top" Width="120" RenderTransformOrigin="0.171,0.142" IsEnabled="False"/>
                     <CheckBox x:Name="MISCBDynamicUpdates" Margin="544,40,15,355" Content="Apply Dynamic Update" IsEnabled="False" />
                     <CheckBox x:Name="MISCBBootWIM" Margin="544,62,15,337" Content="Update Boot.WIM" IsEnabled="False" />
                     <TextBox x:Name="MISTBISOFileName" HorizontalAlignment="Left" Height="23" Margin="21,268,0,0" TextWrapping="Wrap" Text="ISO File Name" VerticalAlignment="Top" Width="498" IsEnabled="False"/>
                     <TextBox x:Name="MISTBFilePath" HorizontalAlignment="Left" Height="23" Margin="21,296,0,0" TextWrapping="Wrap" Text="ISO File Path" VerticalAlignment="Top" Width="498" IsEnabled="False"/>
                     <CheckBox x:Name="MISCBISO" Content="Create ISO" HorizontalAlignment="Left" Margin="21,248,0,0" VerticalAlignment="Top"/>
                     <CheckBox x:Name="MISCBNoWIM" Margin="544,85,15,312" Content="Do Not Create Stand Alone WIM" IsEnabled="False"/>
+                    <CheckBox x:Name="MISCBVerifyImage" Margin="544,107,15,290" Content="Verify image" IsChecked="True" ToolTip="Checks the image against the build log before it is saved"/>
                     <TextBox x:Name="MISTBUpgradePackage" HorizontalAlignment="Left" Height="23" Margin="23,368,0,0" TextWrapping="Wrap" Text="Upgrade Package Path" VerticalAlignment="Top" Width="494" IsEnabled="False"/>
                     <CheckBox x:Name="MISCBUpgradePackage" Content="Upgrade Package Path" HorizontalAlignment="Left" Margin="22,347,0,0" VerticalAlignment="Top"/>
                     <Button x:Name="MISISOSelectButton" Content="Select" HorizontalAlignment="Left" Margin="444,324,0,0" VerticalAlignment="Top" Width="75" Height="25" IsEnabled="False"/>
@@ -600,8 +646,6 @@ function import-wiminfo($IndexNumber,[switch]$SkipUserConfirmation) {
         $WPFAppxCheckBox.IsChecked = $False
         $WPFAppTab.IsEnabled = $False
         $WPFAutopilotTab.IsEnabled = $False
-        $WPFMISAppxTextBox.text = "False"
-        $WPFMISJSONTextBox.text = "False"
         $WPFMISOneDriveCheckBox.IsChecked = $False
         $WPFMISOneDriveCheckBox.IsEnabled = $False
         }
@@ -662,8 +706,402 @@ Function SelectDriverSource($DriverTextBoxNumber) {
     update-log -Data "Driver path selected: $DriverDir" -Class Information
 }
 
+#Function to apply updates, clean up the mounted image, and inject .Net 3.5
+#Adding .Net 3.5 offline leaves pending operations that block cleanup, so .Net and its updates must come last.
+#https://learn.microsoft.com/windows/deployment/update/media-dynamic-update
+function invoke-imageservicing {
+    $updatesEnabled = $WPFUpdatesEnableCheckBox.IsChecked -eq $true
+
+    if ($updatesEnabled) {
+        Apply-Updates -class "SSU" 
+        Apply-Updates -class "LCU"
+        Apply-Updates -class "AdobeSU"
+        #if ($WPFUpdatesCBEnableDynamic.IsChecked -eq $True){Apply-Updates -class "Dynamic"}
+        if ($WPFUpdatesOptionalEnableCheckBox.IsChecked -eq $True){Apply-Updates -class "Optional"}
+
+        Update-Log -Data "Windows updates applied. Starting component cleanup before .Net and OneDrive." -Class Information
+        if ($demomode -eq $false) {
+            $cleanup = Start-Process -FilePath "$env:windir\System32\dism.exe" -ArgumentList @('/English', "/Image:`"$($WPFMISMountTextBox.Text)`"", '/Cleanup-Image', '/StartComponentCleanup') -Wait -PassThru -NoNewWindow -ErrorAction Stop
+            # 0x800F0806 (CBS_E_PENDING): the source image already had pending operations. Skipping cleanup only makes the WIM larger.
+            if ($cleanup.ExitCode -eq -2146498554) {
+                Update-Log -Data "Component cleanup skipped because the image has pending operations (0x800F0806). The WIM will be larger than usual." -Class Warning
+            }
+            elseif ($cleanup.ExitCode -notin 0, 3010) {
+                Update-Log -Data "Component cleanup failed with DISM exit code $($cleanup.ExitCode)." -Class Error
+                throw "Component cleanup failed with DISM exit code $($cleanup.ExitCode)."
+            }
+        }
+        else {
+            Update-Log -Data "Demo mode active - Skipping component cleanup." -Class Warning
+        }
+    }
+    else {
+        Update-Log -Data "Updates not enabled" -Class Information
+    }
+
+    if ($WPFMISDotNetCheckBox.IsChecked -eq $true) { inject-dotnet }
+
+    if ($updatesEnabled) {
+        Apply-Updates -class "DotNet"
+        Apply-Updates -class "DotNetCU"
+    }
+}
+
+#Function to show a length of time as hours, minutes and seconds
+function Format-BuildTime([timespan]$Time) {
+    "$([math]::Floor($Time.TotalHours)) hours, $($Time.Minutes) minutes, $($Time.Seconds) seconds"
+}
+
+# Test-MountedImage and Get-ImageCheckSummary are in both WIMWitch.ps1 and Test-WIMWitchImage.ps1, because each has to work as a single file.
+# Change both copies together. ImageCheck.Tests.ps1 fails if they differ.
+function Test-MountedImage([string]$Mount, [string]$LogSource, [string]$ImageBuild, [scriptblock]$OnResult) {
+    $ErrorActionPreference = 'Stop'
+    $results = New-Object System.Collections.Generic.List[object]
+    $inventory = New-Object System.Collections.Generic.List[string]
+    $logLines = @()
+    # Offline changes can stay pending until the first boot. That is normal.
+    $present = 'Installed', 'InstallPending'
+
+    function Add-Result([string]$Status, [string]$Area, [string]$Message) {
+        $result = [pscustomobject]@{ Status = $Status; Area = $Area; Message = $Message }
+        $results.Add($result)
+        & $OnResult $result | Out-Null
+    }
+    # One check that can't run must not stop the others.
+    function Invoke-Check([string]$Area, [scriptblock]$Check) {
+        try { . $Check } catch { Add-Result 'NOT CHECKED' $Area $_.Exception.Message }
+    }
+
+    try {
+        #region Read the build log
+        $entries = @()
+        if (Test-Path -LiteralPath $logSource -PathType Leaf) {
+            $logLines = @(Get-Content -LiteralPath $logSource)
+            $entries = @(foreach ($line in $logLines) {
+                if ($line -match '\d\d/\d\d/\d{4} \d\d:\d\d:\d\d (\w+)\s+-\s+(.*)$') { [pscustomobject]@{ Class = $Matches[1]; Text = $Matches[2].Trim() } }
+            })
+        }
+        # A log can hold several builds. Use the last one, up to WIM Witch's own image check or the point where the image was saved.
+        $start = 0
+        for ($i = 0; $i -lt $entries.Count; $i++) { if ($entries[$i].Text -like 'Copying source WIM to the staging folder*') { $start = $i } }
+        $entries = @($entries | Select-Object -Skip $start)
+        for ($i = 0; $i -lt $entries.Count; $i++) {
+            if ($entries[$i].Text -like 'Verifying the image against the build log*' -or $entries[$i].Text -like 'Dismounting WIM file, committing changes*') { $entries = @($entries | Select-Object -First $i); break }
+        }
+
+        $items = @{ LP = @(); LXP = @(); FOD = @(); Update = @(); App = @() }
+        $removed = @(); $failedRemovals = @()
+        $section = ''; $current = $null
+        $netRequested = $false; $cleanup = ''; $demo = $false
+        $oneDrive = @{ Status = 'NotLogged'; Folder = ''; Before = $null; Download = $null; Reason = '' }
+        $language = $null; $languageStatus = 'NotLogged'
+
+        foreach ($entry in $entries) {
+            $text = $entry.Text
+            if ($text -like 'Demo mode active*') { $demo = $true }
+            if ($text -eq 'Applying Language Packs...') { $section = 'LP' }
+            elseif ($text -eq 'Applying Local Experience Packs...') { $section = 'LXP' }
+            elseif ($text -eq 'Applying Features On Demand...') { $section = 'FOD' }
+            elseif ($text -match '^(Language Pack|Local Experience Pack|Feature on Demand) injections complete') { $section = '' }
+            elseif ($section -and $text -match '^Applying (.+)$') {
+                $current = [pscustomobject]@{ Name = $Matches[1].Trim(); Failed = $false }
+                $items[$section] += $current
+            }
+            elseif ($text -match '^Applying (.*\((KB\d+)\).*)$') {
+                $current = [pscustomobject]@{ Name = $Matches[1].Trim(); KB = $Matches[2]; Revision = $null; Failed = $false }
+                if ($current.Name -match '\(\d{5}\.(\d+)\)') { $current.Revision = $Matches[1] }
+                $items.Update += $current
+            }
+            elseif ($text -match '^Failed to (inject Language Pack|apply )' -and $current) { $current.Failed = $true }
+            elseif ($text -match '^Reinstalling (\S+) (\d+(?:\.\d+)+)$') { $items.App += [pscustomobject]@{ Name = $Matches[1]; Version = [version]$Matches[2]; Failed = $false } }
+            elseif ($text -match '^Failed to reinstall (\S+)') { $name = $Matches[1]; $items.App | Where-Object Name -eq $name | ForEach-Object { $_.Failed = $true } }
+            elseif ($text -match '^Removing ([^\s_]+)_\S+$') { $removed += $Matches[1] }
+            elseif ($text -match '^Failed to remove ([^\s_]+)_') { $failedRemovals += $Matches[1] }
+            elseif ($text -like 'Injecting .Net 3.5 binaries*') { $netRequested = $true }
+            elseif ($text -match 'Starting component cleanup') { $cleanup = 'Done' }
+            elseif ($text -like 'Component cleanup skipped*') { $cleanup = 'Skipped' }
+            elseif ($text -like 'Component cleanup failed*') { $cleanup = 'Failed' }
+            elseif ($text -like 'OneDrive agent update skipped*') { $oneDrive.Status = 'NotSelected' }
+            elseif ($text -match '^Updating OneDrive (x64|x86) client') { $oneDrive.Status = 'Started'; $oneDrive.Folder = if ($Matches[1] -eq 'x64') { 'System32' } else { 'SysWOW64' } }
+            elseif ($text -match '^OneDrive installer version in the image: (\d+(?:\.\d+)+)\. Downloaded version: (\d+(?:\.\d+)+)') { $oneDrive.Before = [version]$Matches[1]; $oneDrive.Download = [version]$Matches[2] }
+            elseif ($text -like 'OneDrive installer successfully copied*') { $oneDrive.Status = 'Copied' }
+            elseif ($text -like 'The OneDrive installer in the image is already*') { $oneDrive.Status = 'Current' }
+            elseif ($text -match "^(This image has .*OneDrive installer|The OneDrive installer has not been downloaded|Couldn't compare the OneDrive versions)") { $oneDrive.Status = 'Skipped'; $oneDrive.Reason = $text }
+            elseif ($text -match "^Couldn't (set the ACL on the original file|copy the OneDrive installer file)") { $oneDrive.Status = 'Failed'; $oneDrive.Reason = $text }
+            elseif ($text -like 'Default language not selected*') { $languageStatus = 'NotSelected' }
+            elseif ($text -match '^Setting the default language, regional formats and keyboard to (\S+)') { $language = $Matches[1]; $languageStatus = 'Started' }
+            elseif ($text -match '^Default language set to (\S+)') { $language = $Matches[1]; $languageStatus = 'Set' }
+            elseif ($text -match '^Failed to set the default language to (\S+?)\.? ') { $language = $Matches[1]; $languageStatus = 'Failed' }
+        }
+        #endregion
+
+        #region Build log
+        if (-not $entries.Count) {
+            Add-Result 'WARN' 'Build log' "No WIM Witch log was found at $logSource. The report lists what is in the image, but there is nothing to compare it with."
+        }
+        else {
+            $errors = @($entries | Where-Object Class -eq 'Error')
+            if ($errors.Count) { foreach ($entry in $errors) { Add-Result 'FAIL' 'Build log' $entry.Text } }
+            else { Add-Result 'PASS' 'Build log' 'No errors were logged during the build' }
+            foreach ($entry in $entries | Where-Object Class -eq 'Warning') { Add-Result 'INFO' 'Build log' "Warning: $($entry.Text)" }
+            if ($demo) { Add-Result 'WARN' 'Build log' 'Demo mode was on, so some steps were not really done' }
+            switch ($cleanup) {
+                'Done' { Add-Result 'PASS' 'Component cleanup' 'It started, and no problem was logged' }
+                'Skipped' { Add-Result 'WARN' 'Component cleanup' 'It was skipped because of pending operations. The image works, but is larger' }
+                'Failed' { Add-Result 'FAIL' 'Component cleanup' 'It failed' }
+                default { Add-Result 'INFO' 'Component cleanup' 'It is not in the log' }
+            }
+            $steps = [ordered]@{
+                'JSON not selected' = 'Autopilot JSON'; 'Drivers were not selected' = 'Drivers'; 'Default Application Association not selected' = 'Default apps'
+                'Start Menu Layout injection not selected' = 'Start menu layout'; 'Registry file injection not selected' = 'Registry files'
+            }
+            foreach ($step in $steps.Keys) {
+                if (-not @($entries | Where-Object { $_.Text -like "$step*" }).Count) { Add-Result 'NOT CHECKED' $steps[$step] 'This was part of the build, but it is not checked' }
+            }
+        }
+        #endregion
+
+        #region Packages: language packs, updates
+        $packages = New-Object System.Collections.Generic.List[object]
+        Invoke-Check 'Packages' {
+            Get-WindowsPackage -Path $mount | ForEach-Object { $packages.Add($_) }
+            if (-not $packages.Count) { throw 'DISM returned no packages, so language packs and updates could not be checked.' }
+            foreach ($package in $packages | Sort-Object PackageName) { $inventory.Add("Package     $($package.PackageState)  $($package.PackageName)") }
+            $pending = @($packages | Where-Object { "$($_.PackageState)" -like '*Pending' }).Count
+            Add-Result 'INFO' 'Packages' "$($packages.Count) packages, $pending waiting for the first boot (normal for an offline image)"
+        }
+        if ($packages.Count) {
+            foreach ($item in $items.LP) {
+                $tag = if ($item.Name -match '_([a-z]{2,3}(?:-[a-z0-9]+)+)\.cab$') { $Matches[1] }
+                if (-not $tag) { Add-Result 'NOT CHECKED' 'Language pack' "No language was recognized in $($item.Name)"; continue }
+                $found = @($packages | Where-Object { $_.PackageName -match "^Microsoft-Windows-.*Language\w*Pack-Package~[^~]*~[^~]*~$([regex]::Escape($tag))~" })
+                $good = @($found | Where-Object { "$($_.PackageState)" -in $present })
+                if ($good.Count) { Add-Result 'PASS' 'Language pack' "$tag is installed" }
+                elseif ($found.Count) { Add-Result 'FAIL' 'Language pack' "$tag is in the image, but its state is $(@($found.PackageState) -join ', ')" }
+                else { Add-Result 'FAIL' 'Language pack' "$tag is missing" }
+            }
+
+            if ($items.Update.Count) {
+                Invoke-Check 'Update' {
+                    $details = @($packages | Where-Object PackageName -like 'Package_for_*' | ForEach-Object {
+                        $detail = Get-WindowsPackage -Path $mount -PackageName $_.PackageName
+                        [pscustomobject]@{ Name = $_.PackageName; State = "$($_.PackageState)"; Text = "$($_.PackageName) $($detail.Description) $($detail.SupportInformation)" }
+                    })
+                    foreach ($item in $items.Update) {
+                        $number = $item.KB -replace 'KB'
+                        # The cumulative update can be labeled with an older base build, so only its revision is compared.
+                        $found = @($details | Where-Object {
+                            $_.Text -match "(?<!\d)$number(?!\d)" -or ($item.Revision -and $_.Name -match "^Package_for_RollupFix~.*~\d+\.$($item.Revision)\.")
+                        })
+                        $good = @($found | Where-Object State -in $present)
+                        if ($good.Count) { Add-Result 'PASS' 'Update' "$($item.Name) is installed" }
+                        elseif ($found.Count) { Add-Result 'FAIL' 'Update' "$($item.Name) is in the image, but its state is $(@($found.State) -join ', ')" }
+                        else { Add-Result 'FAIL' 'Update' "$($item.Name) is missing" }
+                        if ($item.Revision) {
+                            if ($ImageBuild -notmatch '^\d+\.\d+$') { Add-Result 'NOT CHECKED' 'Windows build' 'The build number of the image could not be read' }
+                            elseif ([int]($ImageBuild -split '\.')[1] -ge [int]$item.Revision) { Add-Result 'PASS' 'Windows build' "$imageBuild matches the cumulative update" }
+                            else { Add-Result 'FAIL' 'Windows build' "$imageBuild is older than the cumulative update ($($item.Revision))" }
+                        }
+                    }
+                }
+            }
+        }
+        #endregion
+
+        #region Features on Demand and .NET 3.5
+        Invoke-Check 'FoD' {
+            $capabilities = @(Get-WindowsCapability -Path $mount -LimitAccess)
+            foreach ($capability in $capabilities | Where-Object { "$($_.State)" -in $present } | Sort-Object Name) { $inventory.Add("Capability  $($capability.State)  $($capability.Name)") }
+            foreach ($item in $items.FOD) {
+                $found = $capabilities | Where-Object Name -eq $item.Name | Select-Object -First 1
+                if (-not $found) { Add-Result 'FAIL' 'FoD' "$($item.Name) is missing" }
+                elseif ("$($found.State)" -in $present) { Add-Result 'PASS' 'FoD' "$($item.Name) is installed" }
+                else { Add-Result 'FAIL' 'FoD' "$($item.Name) is not installed. Its state is $($found.State)" }
+            }
+        }
+        # WIM Witch logs .NET 3.5 as complete even if DISM reported an error, so the image has the final say.
+        Invoke-Check '.NET 3.5' {
+            $state = "$((Get-WindowsOptionalFeature -Path $mount -FeatureName NetFx3).State)"
+            if (-not $netRequested) { Add-Result 'INFO' '.NET 3.5' "It was not part of the build. Its state is $state" }
+            elseif ($state -in 'Enabled', 'EnablePending') { Add-Result 'PASS' '.NET 3.5' "It is turned on ($state)" }
+            else { Add-Result 'FAIL' '.NET 3.5' "It is not turned on. Its state is $state" }
+        }
+        #endregion
+
+        #region Apps
+        Invoke-Check 'Apps' {
+            $apps = @(Get-AppxProvisionedPackage -Path $mount | ForEach-Object {
+                $name, $version = ($_.PackageName -split '_')[0, 1]
+                [pscustomobject]@{ Name = $name; Version = [version]$version; PackageName = $_.PackageName }
+            })
+            foreach ($app in $apps | Sort-Object PackageName) { $inventory.Add("App         $($app.PackageName)") }
+            Add-Result 'INFO' 'Apps' "$($apps.Count) apps are provisioned in the image"
+
+            foreach ($item in $items.App) {
+                if ($item.Name -in $removed) { continue }
+                $found = $apps | Where-Object Name -eq $item.Name | Sort-Object Version -Descending | Select-Object -First 1
+                if (-not $found) { Add-Result 'FAIL' 'Inbox App' "$($item.Name) is missing" }
+                elseif ($found.Version -lt $item.Version) { Add-Result 'FAIL' 'Inbox App' "$($item.Name) is version $($found.Version), but the log says $($item.Version)" }
+                elseif ($item.Failed) { Add-Result 'FAIL' 'Inbox App' "$($item.Name) is in the image, but reinstalling it failed" }
+                else { Add-Result 'PASS' 'Inbox App' "$($item.Name) $($found.Version)" }
+            }
+            foreach ($name in $removed | Select-Object -Unique) {
+                if ($name -in $apps.Name) { Add-Result 'FAIL' 'App removal' "$name is still in the image" }
+                elseif ($name -in $failedRemovals) { Add-Result 'WARN' 'App removal' "$name is gone, but the log says removing it failed" }
+                else { Add-Result 'PASS' 'App removal' "$name is gone" }
+            }
+            if ($items.LXP.Count) {
+                $lxps = @($apps | Where-Object Name -like 'Microsoft.LanguageExperiencePack*')
+                $status = if ($lxps.Count -ge $items.LXP.Count) { 'PASS' } else { 'FAIL' }
+                Add-Result $status 'LXP' "$($items.LXP.Count) applied in the log, $($lxps.Count) in the image: $($lxps.Name -join ', ')"
+            }
+        }
+        #endregion
+
+        #region Default language
+        Invoke-Check 'Default language' {
+            $intl = @(& dism.exe /English "/Image:$mount" /Get-Intl)
+            if ($LASTEXITCODE -ne 0) { throw "DISM could not read the language settings (exit code $LASTEXITCODE)." }
+            foreach ($line in $intl | Where-Object { "$_".Trim() }) { $inventory.Add("Language    $line") }
+            $read = { param($Label) foreach ($line in $intl) { if ($line -match "^\s*$Label[^:]*:\s*(\S+)") { return $Matches[1] } } }
+            $display = & $read 'Default system UI language'
+            $system = & $read 'System locale'
+            $user = & $read 'User locale'
+            $now = "display language $display, system locale $system, user locale $user"
+
+            if ($languageStatus -eq 'NotLogged') { Add-Result 'INFO' 'Default language' "This build has no default language step. The image has $now" }
+            elseif ($languageStatus -eq 'NotSelected') { Add-Result 'INFO' 'Default language' "It was left unchanged. The image has $now" }
+            elseif ($languageStatus -eq 'Failed') { Add-Result 'FAIL' 'Default language' "Setting it to $language failed. The image has $now" }
+            elseif (-not $display) { Add-Result 'NOT CHECKED' 'Default language' 'The display language was not found in the DISM output. See the end of the report' }
+            elseif ($display -ne $language) { Add-Result 'FAIL' 'Default language' "It should be $language. The image has $now" }
+            else {
+                Add-Result 'PASS' 'Default language' "The display language is $display"
+                foreach ($locale in @{ Name = 'system locale'; Value = $system }, @{ Name = 'user locale'; Value = $user }) {
+                    if (-not $locale.Value) { Add-Result 'NOT CHECKED' 'Default language' "The $($locale.Name) was not found in the DISM output" }
+                    elseif ($locale.Value -eq $language) { Add-Result 'PASS' 'Default language' "The $($locale.Name) is $($locale.Value)" }
+                    else { Add-Result 'WARN' 'Default language' "The $($locale.Name) is $($locale.Value), not $language" }
+                }
+            }
+        }
+        #endregion
+
+        #region OneDrive and image health
+        Invoke-Check 'OneDrive' {
+            $setup = @(foreach ($folder in 'System32', 'SysWOW64') {
+                $file = Join-Path $mount "Windows\$folder\OneDriveSetup.exe"
+                if (Test-Path -LiteralPath $file -PathType Leaf) {
+                    $version = [version]'0.0.0.0'
+                    $text = (Get-Item -LiteralPath $file).VersionInfo.FileVersion
+                    if (-not [version]::TryParse($text, [ref]$version)) { $version = $null }
+                    [pscustomobject]@{ Folder = $folder; Version = $version; Text = "$folder has version $(if ($version) { $version } else { 'unknown' })" }
+                }
+            })
+            $now = if ($setup.Count) { $setup.Text -join ', ' } else { 'The image has no OneDrive installer' }
+            $found = $setup | Where-Object Folder -eq $oneDrive.Folder
+
+            if ($oneDrive.Status -in 'NotSelected', 'NotLogged') { Add-Result 'INFO' 'OneDrive' "It was not updated by this build. $now" }
+            elseif ($oneDrive.Status -eq 'Started') { Add-Result 'WARN' 'OneDrive' "The log does not say how the update ended. $now" }
+            elseif ($oneDrive.Status -eq 'Skipped') { Add-Result 'WARN' 'OneDrive' "It was not updated. $($oneDrive.Reason) $now" }
+            elseif ($oneDrive.Status -eq 'Failed') { Add-Result 'FAIL' 'OneDrive' "Updating it failed. $($oneDrive.Reason). $now" }
+            elseif (-not $found) { Add-Result 'FAIL' 'OneDrive' "The installer is missing from $($oneDrive.Folder). $now" }
+            elseif (-not $found.Version) { Add-Result 'NOT CHECKED' 'OneDrive' "The installer has no readable version. $now" }
+            elseif (-not $oneDrive.Download) { Add-Result 'WARN' 'OneDrive' "It was copied by an older WIM Witch that did not compare versions, so it could be a downgrade. $now" }
+            else {
+                $expected = if ($oneDrive.Status -eq 'Copied') { $oneDrive.Download } else { $oneDrive.Before }
+                $done = if ($oneDrive.Status -eq 'Copied') { "Updated from $($oneDrive.Before)" } else { "It was already current (the download was $($oneDrive.Download))" }
+                if ($found.Version -eq $expected) { Add-Result 'PASS' 'OneDrive' "$done. $now" }
+                else { Add-Result 'FAIL' 'OneDrive' "It should be version $expected. $now" }
+            }
+        }
+        Invoke-Check 'Image health' {
+            $health = "$((Repair-WindowsImage -Path $mount -CheckHealth).ImageHealthState)"
+            if ($health -eq 'Healthy') { Add-Result 'PASS' 'Image health' 'No component corruption is flagged' }
+            else { Add-Result 'FAIL' 'Image health' "DISM reports $health" }
+        }
+        #endregion
+    }
+    catch {
+        Add-Result 'FAIL' 'Script' "The check stopped early. $($_.Exception.Message)"
+    }
+    [pscustomobject]@{ Results = $results; Inventory = $inventory; LogLines = $logLines }
+}
+
+function Get-ImageCheckSummary($Results) {
+    $count = @{}
+    foreach ($status in 'PASS', 'FAIL', 'WARN', 'NOT CHECKED') { $count[$status] = @($Results | Where-Object Status -eq $status).Count }
+    $verdict = if ($count['FAIL']) { 'PROBLEMS FOUND' } elseif ($count['WARN'] + $count['NOT CHECKED']) { 'NO FAILURES, BUT SOME ITEMS NEED A LOOK' } else { 'ALL CHECKS PASSED' }
+    [pscustomobject]@{
+        Text   = "$verdict - $($count['PASS']) passed, $($count['FAIL']) failed, $($count['WARN']) warnings, $($count['NOT CHECKED']) not checked"
+        Failed = $count['FAIL']
+        Look   = $count['WARN'] + $count['NOT CHECKED']
+        Lines  = @($Results | ForEach-Object { '{0,-12} {1,-17} {2}' -f $_.Status, $_.Area, $_.Message })
+    }
+}
+
+#Function to get the build number of the mounted image. The WIM's own details keep the old build until the image is saved.
+function Get-MountedImageBuild {
+    $output = @(& dism.exe /English "/Image:$($WPFMISMountTextBox.Text)" /Get-Intl)
+    foreach ($line in $output) { if ($line -match '^\s*Image Version:\s*\d+\.\d+\.(\d+\.\d+)') { return $Matches[1] } }
+}
+
+#Function to check the mounted image against the build log before it is saved. It reports problems, but never stops the build.
+function invoke-imagecheck {
+    if ($demomode -eq $true) {
+        Update-Log -Data "Demo mode active - Skipping the image check." -Class Warning
+        return
+    }
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+    #Test-MountedImage stops reading the log at this line, so change both together
+    Update-Log -Data "Verifying the image against the build log. This can take several minutes..." -Class Information
+    $classes = @{ 'PASS' = 'Information'; 'INFO' = 'Information'; 'WARN' = 'Warning'; 'NOT CHECKED' = 'Warning'; 'FAIL' = 'Error' }
+    $pauseNote = "The build was paused before dismounting. Changes made during the pause can cause failures in the image check."
+    try {
+        $imageBuild = Get-MountedImageBuild
+        $check = Test-MountedImage -Mount $WPFMISMountTextBox.Text -LogSource $Log -ImageBuild $imageBuild -OnResult {
+            param($Result) Update-Log -Data "Image check: $($Result.Status) - $($Result.Area) - $($Result.Message)" -Class $classes[$Result.Status]
+        }
+        $summary = Get-ImageCheckSummary -Results $check.Results
+        $showPauseNote = $summary.Failed -and ($WPFMISCBPauseDismount.IsChecked -eq $true)
+        $class = if ($summary.Failed) { 'Error' } elseif ($summary.Look) { 'Warning' } else { 'Information' }
+        Update-Log -Data "Image check: $($summary.Text)" -Class $class
+        if ($showPauseNote) { Update-Log -Data $pauseNote -Class Warning }
+        if ($summary.Failed) {
+            $script:ImageCheckFailed = $true
+            Update-Log -Data "The WIM will still be saved. Review the image check before using it." -Class Warning
+        }
+    }
+    catch {
+        $script:ImageCheckFailed = $true
+        Update-Log -Data "The image check could not finish. The WIM will still be saved. $($_.Exception.Message)" -Class Error
+        return
+    }
+
+    try {
+        $wim = $WPFMISWimNameTextBox.Text -replace '\.wim$', ''
+        $reportPath = Join-Path $WPFMISWimFolderTextBox.Text "$wim-check-$(Get-Date -Format 'yyyyMMdd-HHmmss').txt"
+        $report = @(
+            "WIM Witch image check, $(Get-Date)"
+            "WIM:   $wim.wim (checked before it was saved)"
+            "Image: $($WPFSourceWIMImgDesTextBox.Text), build $imageBuild"
+            "PC:    $([Environment]::OSVersion.Version), $env:PROCESSOR_ARCHITECTURE"
+            '', $summary.Text
+            if ($showPauseNote) { $pauseNote }
+            '', $summary.Lines
+            '', '===== IN THE IMAGE =====', $check.Inventory
+            '', "The build log is saved separately as $wim.wim.log when the build finishes."
+        )
+        $report | Set-Content -LiteralPath $reportPath -Encoding UTF8 -ErrorAction Stop
+        Update-Log -Data "Image check report saved to $reportPath" -Class Information
+    }
+    catch {
+        Update-Log -Data "The image check report could not be saved. The results are in the build log. $($_.Exception.Message)" -Class Warning
+    }
+    Update-Log -Data "Image check time: $(Format-BuildTime $timer.Elapsed)" -Class Information
+}
+
 #Function for the Make it So button
 Function MakeItSo ($appx) {
+    $BuildTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
     #Check if new file name is valid, also append file extension if neccessary
 
@@ -718,7 +1156,22 @@ Function MakeItSo ($appx) {
      #ping
         if ((check-dotnetexists) -eq $False) { return }
     }
-     
+
+    if ($WPFCustomCBInboxApps.IsChecked -eq $true) {
+        if ((check-inboxappsexist) -eq $False) { return }
+    }
+
+    if ($WPFUpdatesEnableCheckBox.IsChecked -eq $true) {
+        if ((check-patchpaladin) -eq $False) { return }
+    }
+
+    #Runs before the free space check, because the downloads use some of that space
+    if (($WPFMISCBCheckForUpdates.IsChecked -eq $true) -and ($WPFUSCBSelectCatalogSource.SelectedItem -eq "Patch Paladin")) {
+        if ((check-currentupdates) -eq $False) {
+            $script:UpdateCheckFailed = $true
+            return
+        }
+    }
 
     #Check for free space
     if ($SkipFreeSpaceCheck -eq $false){
@@ -828,10 +1281,21 @@ Function MakeItSo ($appx) {
         else{
         update-log -Data "Features On Demand not selected. Skipping..."}
 
+    #The default language follows the language packs and their FoDs, in the order Microsoft documents
+    if ($WPFCustomCBLangPacks.IsChecked -eq $true){ apply-defaultlanguage }
 
-    #Inject .Net Binaries
-    if ($WPFMISDotNetCheckBox.IsChecked -eq $true) { inject-dotnet }
-    
+    #Inbox Apps must follow the language packs so they pick up the added languages
+    if ($WPFCustomCBInboxApps.IsChecked -eq $true){
+        $appsToRemove = @()
+        if ($WPFAppxCheckBox.IsChecked -eq $true) { $appsToRemove = $appx }
+        apply-InboxApps -AppsToRemove $appsToRemove }
+        else{
+        update-log -Data "Inbox Apps reinstallation not selected. Skipping..."
+        if (($WPFCustomCBLangPacks.IsChecked -eq $true) -and ((get-windowstype) -eq "Windows 11")){
+            update-log -Data "Language packs were added without reinstalling Inbox Apps. Built-in apps may not appear in the added languages." -Class Warning}
+        }
+
+
     #Inject Autopilot JSON file
     if ($WPFJSONEnableCheckBox.IsChecked -eq $true) {
 
@@ -892,37 +1356,20 @@ Function MakeItSo ($appx) {
         } 
 
     #Check for updates when ConfigMgr source is selected
-    if ($WPFMISCBCheckForUpdates.IsChecked -eq $true){
+    if (($WPFMISCBCheckForUpdates.IsChecked -eq $true) -and ($WPFUSCBSelectCatalogSource.SelectedItem -eq "ConfigMgr")){
         invoke-MISUpdates
-        if (($WPFSourceWIMImgDesTextBox.text -like "*Windows 10*") -or ($WPFSourceWIMImgDesTextBox.text -like "*Windows 11*")){download-onedrive}
+        if (($WPFSourceWIMImgDesTextBox.text -like "*Windows 10*") -or ($WPFSourceWIMImgDesTextBox.text -like "*Windows 11*")){
+            download-onedrive -Include32Bit:(((get-windowstype) -eq "Windows 10") -and ($MISWinVer -eq "1809"))}
         }
 
 
 
-    #Apply Updates
-    If ($WPFUpdatesEnableCheckBox.IsChecked -eq $true) {
-
-        Apply-Updates -class "SSU" 
-        Apply-Updates -class "LCU"
-        Apply-Updates -class "AdobeSU"
-        Apply-Updates -class "DotNet"
-        Apply-Updates -class "DotNetCU"
-        #if ($WPFUpdatesCBEnableDynamic.IsChecked -eq $True){Apply-Updates -class "Dynamic"}
-        if ($WPFUpdatesOptionalEnableCheckBox.IsChecked -eq $True){Apply-Updates -class "Optional"}
-
-    }
-    Else {
-        Update-Log -Data "Updates not enabled" -Class Information
-    }
+    #Apply updates, clean up the image, and inject .Net
+    invoke-imageservicing
 
     #Copy the current OneDrive installer
     if ($WPFMISOneDriveCheckBox.IsChecked -eq $true) {
-        
-        $os = get-windowstype
-        $build = get-winvernum
-
-        if(($os -eq "Windows 11") -and ($build -eq "22H2")){copy-onedrivex64}
-            else{copy-onedrive}
+        copy-onedrive
         }
         else{
         update-log -data "OneDrive agent update skipped as it was not selected" -Class Information
@@ -951,6 +1398,12 @@ Function MakeItSo ($appx) {
                 return
                 }
     }
+
+    #Check the image. After the pause, so that it covers anything changed by hand, and before the log is copied, so that the copy has the results
+    if ($WPFMISCBVerifyImage.IsChecked -eq $true) { invoke-imagecheck }
+        else {
+        Update-Log -Data "Image check not selected. Skipping..." -Class Information
+        }
 
     #Copy log to mounted WIM
     try {
@@ -1069,6 +1522,9 @@ Function MakeItSo ($appx) {
         Update-Log -Data "Could not clear staging folder" -Class Warning
         Update-Log -data $_.Exception.Message -class Error
     }
+
+    #Logged before the log is copied, so that the copy includes it
+    Update-Log -Data "Total build time: $(Format-BuildTime $BuildTimer.Elapsed)" -Class Information
 
     #Copy log here
     try {
@@ -1478,7 +1934,20 @@ Function check-superceded($action, $OS, $Build) {
         update-log -Data "No updates found, likely not yet downloaded. Skipping supersedense check..." -Class Warning
         return}
 
+    try {
+        $currentUpdates = @(Get-PaladinUpdate -UpdateOS $OS -UpdateBuild $Build -ErrorAction Stop 3>&1 | Write-PatchPaladinLog)
+    }
+    catch {
+        Update-Log -Data "Patch Paladin lookup failed; no updates will be removed. $($_.Exception.Message)" -Class Error
+        return
+    }
+    if (-not $currentUpdates -or @($currentUpdates | Where-Object { -not $_.FileName }).Count) {
+        Update-Log -Data "Patch Paladin returned an empty or unresolved file list; no updates will be removed." -Class Warning
+        return
+    }
+
     $Children = Get-ChildItem -Path $path  #query sub directories
+    $invalidPathChars = [regex]::Escape(-join [IO.Path]::GetInvalidFileNameChars())
 
     foreach ($Children in $Children) {
         $path1 = $path + $Children  
@@ -1487,14 +1956,25 @@ Function check-superceded($action, $OS, $Build) {
         
             foreach ($sprout in $sprout) {
                 $path3 = $path1 + '\' + $sprout
+                $folderUpdates = @($currentUpdates | Where-Object {
+                    ($_.Title -replace "[$invalidPathChars]", '_').Trim().TrimEnd('.') -eq $sprout.Name
+                })
                 $fileinfo = get-childitem -path $path3
                 foreach ($file in $fileinfo){
-                    $StillCurrent = Get-OSDUpdate | Where-Object { $_.FileName -eq $file }   
+                    # $StillCurrent = Get-OSDUpdate | Where-Object { $_.FileName -eq $file }
+                    # $StillCurrent = $currentUpdates | Where-Object { $_.FileName -eq $file.Name }
+                    $StillCurrent = $folderUpdates | Where-Object { $_.FileName -eq $file.Name }
+                    if ($file.Name -match '^KB(\d+)\.json$') {
+                        $metadataKb = $Matches[1]
+                        $StillCurrent = $folderUpdates | Where-Object { $_.UpdateGroup -eq 'LCU' -and $_.KBNumber -eq $metadataKb }
+                    }
                     If ($StillCurrent -eq $null) {
                        update-log -data "$file no longer current" -Class Warning
                        if ($action -eq 'delete') {
-                            Update-Log -data "Deleting $path3" -class Warning
-                            remove-item -path $path3 -Recurse -Force
+                            # Update-Log -data "Deleting $path3" -class Warning
+                            Update-Log -data "Deleting $($file.FullName)" -class Warning
+                            # remove-item -path $path3 -Recurse -Force
+                            Remove-Item -LiteralPath $file.FullName -Force
                         }
                     if ($action -eq 'audit') {
                        
@@ -1503,6 +1983,9 @@ Function check-superceded($action, $OS, $Build) {
 
                         Return
                     }
+                        if ($action -eq 'delete' -and @(Get-ChildItem -LiteralPath $path3 -Force).Count -eq 0) {
+                       Remove-Item -LiteralPath $path3 -Force
+                        }
                     }   
                      else {
                     Update-Log -data "$file is stil current" -Class Information
@@ -1513,73 +1996,155 @@ Function check-superceded($action, $OS, $Build) {
         Update-Log -data "Supersedense check complete." -Class Information
     }
 
-#Function to download new patches with OSDSUS
+#Function to load Patch Paladin: an installed module first, then the local copy. Also shows its version on the Update Catalog tab
+function Import-PatchPaladin($Class = 'Error') {
+    $loaded = Get-Module -Name PatchPaladin | Select-Object -First 1
+    if ($loaded) {
+        $WPFUpdatesPatchPaladinVersion.Text = "$($loaded.Version)"
+        return $true
+    }
+    $localCopy = 'C:\PatchPaladin\PatchPaladin\PatchPaladin.psd1'
+    $installed = Get-Module -Name PatchPaladin -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1
+    $path = if ($installed) { $installed.Path } elseif (Test-Path -LiteralPath $localCopy -PathType Leaf) { $localCopy }
+    if (-not $path) {
+        $WPFUpdatesPatchPaladinVersion.Text = "Not Installed"
+        Update-Log -Data "Patch Paladin was not found. Install the PatchPaladin module or copy it to C:\PatchPaladin. Update downloads and Windows 11 cumulative updates need it." -Class $Class
+        return $false
+    }
+    try {
+        Import-Module $path -Global -ErrorAction Stop
+        $version = "$((Get-Module -Name PatchPaladin).Version)"
+        $WPFUpdatesPatchPaladinVersion.Text = $version
+        Update-Log -Data "Patch Paladin $version loaded from $path" -Class Information
+        return $true
+    }
+    catch {
+        $WPFUpdatesPatchPaladinVersion.Text = "Load Error"
+        Update-Log -Data "Patch Paladin could not be loaded from $path. $($_.Exception.Message)" -Class $Class
+        return $false
+    }
+}
+
+#Function to check that Patch Paladin is available when Make It So has Windows 11 cumulative update MSUs to install
+function check-patchpaladin {
+    if ((get-windowstype) -ne 'Windows 11') { return $true }
+    $lcu = "$PSScriptRoot\updates\Windows 11\$(get-winvernum)\LCU"
+    if (-not (Test-Path -LiteralPath $lcu)) { return $true }
+    if (-not @(Get-ChildItem -LiteralPath $lcu -Recurse -File | Where-Object { $_.Name -like '*.msu' -or $_.Name -like 'KB*.json' }).Count) { return $true }
+    return Import-PatchPaladin
+}
+
+#Function to download the latest Patch Paladin updates for the source WIM before Make It So builds it. Returns false if any part fails.
+function check-currentupdates {
+    $os = get-windowstype
+    $build = get-winvernum
+    try {
+        if (-not $os -or -not $build) { throw "The Windows version of the source WIM was not recognized." }
+        if (-not (Import-PatchPaladin)) { throw "Patch Paladin is not available." }
+        Update-Log -Data "Checking for the latest $os $build updates before starting the build..." -Class Information
+        # Supported releases always have a cumulative update. Without this check, finding nothing would look like success.
+        if (-not @(Get-PaladinUpdate -UpdateOS $os -UpdateBuild $build -UpdateGroup LCU -ErrorAction Stop 3>&1 | Write-PatchPaladinLog).Count) {
+            throw "No cumulative update was found for $os $build."
+        }
+        download-patches -build $build -OS $os | Out-Null
+        if ($WPFMISOneDriveCheckBox.IsChecked -eq $true -and $os -in 'Windows 10', 'Windows 11') { download-onedrive -Include32Bit:($os -eq 'Windows 10' -and $build -eq '1809') | Out-Null }
+        Update-Log -Data "Update check complete." -Class Information
+        return $true
+    }
+    catch {
+        Update-Log -Data "The update check failed, so the build was stopped. $($_.Exception.Message)" -Class Error
+        return $false
+    }
+}
+
+#Function to log Patch Paladin warnings (3>&1) and console messages (6>&1), and pass everything else through
+function Write-PatchPaladinLog {
+    process {
+        if ($_ -is [System.Management.Automation.InformationRecord]) { Update-Log -Data "$_" -Class Information }
+        elseif ($_ -is [System.Management.Automation.WarningRecord]) { Update-Log -Data "$_" -Class Warning }
+        else { $_ }
+    }
+}
+
+#Function to download new patches with Patch Paladin
 Function download-patches($build,$OS) {
 
-    write-host $build
-    write-host $OS
+    if (-not (Import-PatchPaladin)) { return }
+    $downloadFailed = $false
 
     Update-Log -Data "Downloading SSU updates for $OS $build" -Class Information
     try{
-    Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'SSU' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\SSU
+    # Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'SSU' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\SSU
+    Get-PaladinUpdate -UpdateOS $OS -UpdateBuild $build -UpdateGroup SSU -ErrorAction Stop 3>&1 | Write-PatchPaladinLog | Save-PaladinUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\SSU -ErrorAction Stop 3>&1 6>&1 | Write-PatchPaladinLog
     }
     catch
     {
     update-log -data "Failed to download SSU update" -Class Error
+    $downloadFailed = $true
     update-log -data $_.Exception.Message -class Error
     }
     
     Update-Log -Data "Downloading AdobeSU updates for $OS $build" -Class Information
     try
     {
-    Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'AdobeSU' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\AdobeSU
+    # Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'AdobeSU' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\AdobeSU
+    Get-PaladinUpdate -UpdateOS $OS -UpdateBuild $build -UpdateGroup AdobeSU -ErrorAction Stop 3>&1 | Write-PatchPaladinLog | Save-PaladinUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\AdobeSU -ErrorAction Stop 3>&1 6>&1 | Write-PatchPaladinLog
     }
     catch
     {
     update-log -data "Failed to download AdobeSU update" -Class Error
+    $downloadFailed = $true
     update-log -data $_.Exception.Message -class Error
     }
 
     Update-Log -Data "Downloading LCU updates for $OS $build" -Class Information
     try
     {
-    Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'LCU' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\LCU
+    # Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'LCU' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\LCU
+    Get-PaladinUpdate -UpdateOS $OS -UpdateBuild $build -UpdateGroup LCU -ErrorAction Stop 3>&1 | Write-PatchPaladinLog | Save-PaladinUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\LCU -ErrorAction Stop 3>&1 6>&1 | Write-PatchPaladinLog
     }
     catch
     {
     update-log -data "Failed to download LCU update" -Class Error
+    $downloadFailed = $true
     update-log -data $_.Exception.Message -class Error
     }
     Update-Log -Data "Downloading .Net updates for $OS $build" -Class Information
     try
     {
-    Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'DotNet' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\DotNet
+    # Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'DotNet' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\DotNet
+    Get-PaladinUpdate -UpdateOS $OS -UpdateBuild $build -UpdateGroup DotNet -ErrorAction Stop 3>&1 | Write-PatchPaladinLog | Save-PaladinUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\DotNet -ErrorAction Stop 3>&1 6>&1 | Write-PatchPaladinLog
     }
     catch
     {
     update-log -data "Failed to download .Net update" -Class Error
+    $downloadFailed = $true
     update-log -data $_.Exception.Message -class Error
     }
     
     Update-Log -Data "Downloading .Net CU updates for $OS $build" -Class Information
     try
     {
-    Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'DotNetCU' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\DotNetCU
+    # Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'DotNetCU' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\DotNetCU
+    Get-PaladinUpdate -UpdateOS $OS -UpdateBuild $build -UpdateGroup DotNetCU -ErrorAction Stop 3>&1 | Write-PatchPaladinLog | Save-PaladinUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\DotNetCU -ErrorAction Stop 3>&1 6>&1 | Write-PatchPaladinLog
     }
     catch
     {
     update-log -data "Failed to download .Net CU update" -Class Error
+    $downloadFailed = $true
     update-log -data $_.Exception.Message -class Error
     }
  
     if ($WPFUpdatesCBEnableOptional.IsChecked -eq $True){
         try{
             Update-Log -Data "Downloading optional updates for $OS $build" -Class Information
-            Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'Optional' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\Optional
+            # Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'Optional' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\Optional
+            Get-PaladinUpdate -UpdateOS $OS -UpdateBuild $build -UpdateGroup Optional -ErrorAction Stop 3>&1 | Write-PatchPaladinLog | Save-PaladinUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\Optional -ErrorAction Stop 3>&1 6>&1 | Write-PatchPaladinLog
         }
         catch
         {
             update-log -data "Failed to download optional update" -Class Error
+            $downloadFailed = $true
             update-log -data $_.Exception.Message -class Error
         }
     } 
@@ -1587,16 +2152,22 @@ Function download-patches($build,$OS) {
     if ($WPFUpdatesCBEnableDynamic.IsChecked -eq $True){
         try{
             Update-Log -Data "Downloading dynamic updates for $OS $build" -Class Information
-            Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'SetupDU' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\Dynamic
+            # Get-OSDUpdate -ErrorAction Stop| Where-Object { $_.UpdateOS -eq $OS -and $_.UpdateArch -eq 'x64' -and $_.UpdateBuild -eq $build -and $_.UpdateGroup -eq 'SetupDU' } | Get-DownOSDUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\Dynamic
+            Get-PaladinUpdate -UpdateOS $OS -UpdateBuild $build -UpdateGroup SetupDU -ErrorAction Stop 3>&1 | Write-PatchPaladinLog | Save-PaladinUpdate -DownloadPath $PSScriptRoot\updates\$OS\$build\Dynamic -ErrorAction Stop 3>&1 6>&1 | Write-PatchPaladinLog
         }
         catch
         {
             update-log -data "Failed to download dynamic update" -Class Error
+            $downloadFailed = $true
             update-log -data $_.Exception.Message -class Error
         }
     } 
 
 
+    if ($downloadFailed) {
+        throw "One or more downloads failed for $OS $build. Supersedence cleanup was skipped."
+    }
+    check-superceded -action delete -OS $OS -Build $build
     Update-Log -Data "Downloading completed for $OS $build" -Class Information
     
 
@@ -1606,99 +2177,64 @@ Function download-patches($build,$OS) {
 Function update-patchsource {
 
     Update-Log -Data "attempting to start download function" -Class Information
-    if ($WPFUSCBSelectCatalogSource.SelectedItem -eq "OSDSUS"){   
+    $Win10_1809 = ($WPFUpdatesW10Main.IsChecked -eq $true) -and ($WPFUpdatesW10_1809.IsChecked -eq $true)
+    # if ($WPFUSCBSelectCatalogSource.SelectedItem -eq "OSDSUS"){
+    if ($WPFUSCBSelectCatalogSource.SelectedItem -eq "Patch Paladin"){
+        if (-not (Import-PatchPaladin)) { return }
         if ($WPFUpdatesW10Main.IsChecked -eq $true){
-            if ($WPFUpdatesW10_22H2.IsChecked -eq $true){
-                check-superceded -action delete -build 22H2 -OS "Windows 10"
-                download-patches -build 22H2 -OS "Windows 10"}
-            if ($WPFUpdatesW10_21H2.IsChecked -eq $true){
-                check-superceded -action delete -build 21H2 -OS "Windows 10"
-                download-patches -build 21H2 -OS "Windows 10"}
-            if ($WPFUpdatesW10_21H1.IsChecked -eq $true){
-                check-superceded -action delete -build 21H1 -OS "Windows 10"
-                download-patches -build 21H1 -OS "Windows 10"}
-            if ($WPFUpdatesW10_20H2.IsChecked -eq $true){
-                check-superceded -action delete -build 20H2 -OS "Windows 10"
-                download-patches -build 20H2 -OS "Windows 10"}
-            if ($WPFUpdatesW10_2004.IsChecked -eq $true){
-                check-superceded -action delete -build 2004 -OS "Windows 10"
-                download-patches -build 2004 -OS "Windows 10"}
-            if ($WPFUpdatesW10_1909.IsChecked -eq $true){
-                check-superceded -action delete -build 1909 -OS "Windows 10"
-                download-patches -build 1909 -OS "Windows 10"}
-            if ($WPFUpdatesW10_1903.IsChecked -eq $true){
-        check-superceded -action delete -build 1903 -OS "Windows 10"
-        download-patches -build 1903 -OS "Windows 10"}
             if ($WPFUpdatesW10_1809.IsChecked -eq $true){
-        check-superceded -action delete -build 1809 -OS "Windows 10"
+        # check-superceded -action delete -build 1809 -OS "Windows 10"
         download-patches -build 1809 -OS "Windows 10"}
-            if ($WPFUpdatesW10_1803.IsChecked -eq $true){
-        check-superceded -action delete -build 1803 -OS "Windows 10"
-        download-patches -build 1803 -OS "Windows 10"}
-            if ($WPFUpdatesW10_1709.IsChecked -eq $true){
-        check-superceded -action delete -build 1709 -OS "Windows 10"
-        download-patches -build 1709 -OS "Windows 10"}
         #download-onedrive
         }
         if ($WPFUpdatesS2019.IsChecked -eq $true){
-    check-superceded -action delete -build 1809 -OS "Windows Server"
+    # check-superceded -action delete -build 1809 -OS "Windows Server"
     download-patches -build 1809 -OS "Windows Server"}
         if ($WPFUpdatesS2016.IsChecked -eq $true){
-            check-superceded -action delete -build 1607 -OS "Windows Server"
+            # check-superceded -action delete -build 1607 -OS "Windows Server"
             download-patches -build 1607 -OS "Windows Server"}
         if ($WPFUpdatesS2022.IsChecked -eq $true){
-            check-superceded -action delete -build 21H2 -OS "Windows Server"
+            # check-superceded -action delete -build 21H2 -OS "Windows Server"
             download-patches -build 21H2 -OS "Windows Server"}
 
         if ($WPFUpdatesW11Main.IsChecked -eq $true){
 
             if ($WPFUpdatesW11_22H2.IsChecked -eq $true){
 
-                check-superceded -action delete -build 22H2 -OS "Windows 11"
+                # check-superceded -action delete -build 22H2 -OS "Windows 11"
                 download-patches -build 22H2 -OS "Windows 11"}
-            if ($WPFUpdatesW11_21h2.IsChecked -eq $true){
-                write-host "21H2"
-                check-superceded -action delete -build 21H2 -OS "Windows 11"
-                download-patches -build 21H2 -OS "Windows 11"
+            # if ($WPFUpdatesW11_21h2.IsChecked -eq $true){
+                # write-host "21H2"
+                # check-superceded -action delete -build 21H2 -OS "Windows 11"
+                # download-patches -build 21H2 -OS "Windows 11"
                 
-                }
+                # }
+
+            if ($WPFUpdatesW11_23H2.IsChecked -eq $true){
+                # check-superceded -action delete -build 23H2 -OS "Windows 11"
+                download-patches -build 23H2 -OS "Windows 11"}
+            if ($WPFUpdatesW11_24H2.IsChecked -eq $true){
+                # check-superceded -action delete -build 24H2 -OS "Windows 11"
+                download-patches -build 24H2 -OS "Windows 11"}
+            if ($WPFUpdatesW11_25H2.IsChecked -eq $true){
+                # check-superceded -action delete -build 25H2 -OS "Windows 11"
+                download-patches -build 25H2 -OS "Windows 11"}
+            # if ($WPFUpdatesW11_26H1.IsChecked -eq $true){
+            #     # check-superceded -action delete -build 26H1 -OS "Windows 11"
+            #     download-patches -build 26H1 -OS "Windows 11"}
+            if ($WPFUpdatesW11_26H2.IsChecked -eq $true){
+                # check-superceded -action delete -build 26H2 -OS "Windows 11"
+                download-patches -build 26H2 -OS "Windows 11"}
 
             }
-    download-onedrive
+    download-onedrive -Include32Bit:$Win10_1809
     }
 
      if ($WPFUSCBSelectCatalogSource.SelectedItem -eq "ConfigMgr"){   
         if ($WPFUpdatesW10Main.IsChecked -eq $true){
-            if ($WPFUpdatesW10_22H2.IsChecked -eq $true){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver "22H2"
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -ver "22H2"}
-            if ($WPFUpdatesW10_21H2.IsChecked -eq $true){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver "21H2"
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -ver "21H2"}
-            if ($WPFUpdatesW10_21H1.IsChecked -eq $true){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver "21H1"
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -ver "21H1"}
-            if ($WPFUpdatesW10_20H2.IsChecked -eq $true){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver "20H2"
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -ver "20H2"}
-            if ($WPFUpdatesW10_2004.IsChecked -eq $true){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver "2004"
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -ver "2004"}
-            if ($WPFUpdatesW10_1909.IsChecked -eq $true){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver "1909"
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -ver "1909"}
-            if ($WPFUpdatesW10_1903.IsChecked -eq $true){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver "1903"
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -ver "1903"}
             if ($WPFUpdatesW10_1809.IsChecked -eq $true){
                 invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver "1809"
                 invoke-MEMCMUpdatecatalog -prod "Windows 10" -ver "1809"}
-            if ($WPFUpdatesW10_1803.IsChecked -eq $true){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver "1803"
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -ver "1803"}
-            if ($WPFUpdatesW10_1709.IsChecked -eq $true){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver "1709"
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -ver "1709"}
         #download-onedrive
         }
         if ($WPFUpdatesS2019.IsChecked -eq $true){
@@ -1717,12 +2253,27 @@ Function update-patchsource {
             if ($WPFUpdatesW11_22H2.IsChecked -eq $true){
                 invoke-MEMCMUpdateSupersedence -prod "Windows 11" -Ver "22H2"
                 invoke-MEMCMUpdatecatalog -prod "Windows 11" -ver "22H2"}
+            if ($WPFUpdatesW11_23H2.IsChecked -eq $true){
+                invoke-MEMCMUpdateSupersedence -prod "Windows 11" -Ver "23H2"
+                invoke-MEMCMUpdatecatalog -prod "Windows 11" -ver "23H2"}
+            if ($WPFUpdatesW11_24H2.IsChecked -eq $true){
+                invoke-MEMCMUpdateSupersedence -prod "Windows 11" -Ver "24H2"
+                invoke-MEMCMUpdatecatalog -prod "Windows 11" -ver "24H2"}
+            if ($WPFUpdatesW11_25H2.IsChecked -eq $true){
+                invoke-MEMCMUpdateSupersedence -prod "Windows 11" -Ver "25H2"
+                invoke-MEMCMUpdatecatalog -prod "Windows 11" -ver "25H2"}
+            # if ($WPFUpdatesW11_26H1.IsChecked -eq $true){
+            #     invoke-MEMCMUpdateSupersedence -prod "Windows 11" -Ver "26H1"
+            #     invoke-MEMCMUpdatecatalog -prod "Windows 11" -ver "26H1"}
+            if ($WPFUpdatesW11_26H2.IsChecked -eq $true){
+                invoke-MEMCMUpdateSupersedence -prod "Windows 11" -Ver "26H2"
+                invoke-MEMCMUpdatecatalog -prod "Windows 11" -ver "26H2"}
 
             #invoke-MEMCMUpdateSupersedence -prod "Windows 11" -Ver "21H2"
             #invoke-MEMCMUpdatecatalog -prod "Windows 11" -Ver "21H2"
             #download-onedrive
             }
-    download-onedrive
+    download-onedrive -Include32Bit:$Win10_1809
     }
         update-log -data "All downloads complete" -class Information
 }
@@ -1732,6 +2283,21 @@ Function Apply-Updates($class) {
    function Apply-LCU($packagepath){
     $osver = get-windowstype
     #write-host $osver
+
+    # if ($osver -eq "Windows 11" -and @(Get-ChildItem -LiteralPath $packagepath -Filter '*.msu' -File -ErrorAction Stop).Count -gt 0) {
+    if ($osver -eq "Windows 11" -and (@(Get-ChildItem -LiteralPath $packagepath -Filter '*.msu' -File -ErrorAction Stop).Count -gt 0 -or @(Get-ChildItem -LiteralPath $packagepath -Filter 'KB*.json' -File -ErrorAction Stop).Count -gt 0)) {
+        $targetMsu = Get-PaladinLcuTarget -Path $packagepath -ErrorAction Stop
+        # Update-Log -Data "Applying Windows 11 MSU packages, including any checkpoints, from $packagepath" -Class Information
+        Update-Log -Data "Applying target LCU $($targetMsu.Name) with its adjacent checkpoints." -Class Information
+        if ($demomode -eq $false) {
+            # Add-WindowsPackage -Path $WPFMISMountTextBox.Text -PackagePath $packagepath -ErrorAction Stop | Out-Null
+            Add-WindowsPackage -Path $WPFMISMountTextBox.Text -PackagePath $targetMsu.FullName -ErrorAction Stop | Out-Null
+        }
+        else {
+            Update-Log -Data "Demo mode active - Not applying $packagepath" -Class Warning
+        }
+        return
+    }
 
     if ($osver -eq "Windows 10"){
         $executable = "$env:windir\system32\expand.exe"
@@ -1812,6 +2378,7 @@ Function Apply-Updates($class) {
         {
             update-log -data "Failed to apply update" -class Warning
             update-log -data $_.Exception.Message -class Warning
+            throw
         } 
 
 
@@ -1882,7 +2449,15 @@ Function Apply-Updates($class) {
                 start-process -filepath c:\windows\system32\expand.exe -args @("`"$text`"",'-F:*',"`"$mediafolder`"") -wait
                 }
         }
-        elseif($IsPE -eq $true){Add-WindowsPackage -path ($PSScriptRoot + '\staging\mount') -PackagePath $compound -erroraction stop| Out-Null}
+        # elseif($IsPE -eq $true){Add-WindowsPackage -path ($PSScriptRoot + '\staging\mount') -PackagePath $compound -erroraction stop| Out-Null}
+        elseif($IsPE -eq $true){
+            # if ($OS -eq 'Windows 11' -and $class -eq 'LCU' -and @(Get-ChildItem -LiteralPath $compound -Filter '*.msu' -File -ErrorAction Stop).Count -gt 0) {
+            if ($OS -eq 'Windows 11' -and $class -eq 'LCU' -and (@(Get-ChildItem -LiteralPath $compound -Filter '*.msu' -File -ErrorAction Stop).Count -gt 0 -or @(Get-ChildItem -LiteralPath $compound -Filter 'KB*.json' -File -ErrorAction Stop).Count -gt 0)) {
+                $targetMsu = Get-PaladinLcuTarget -Path $compound -ErrorAction Stop
+                if ($demomode -eq $false) { Add-WindowsPackage -Path ($PSScriptRoot + '\staging\mount') -PackagePath $targetMsu.FullName -ErrorAction Stop | Out-Null }
+            }
+            else { Add-WindowsPackage -path ($PSScriptRoot + '\staging\mount') -PackagePath $compound -erroraction stop| Out-Null }
+        }
         else{
             if ($class -eq "LCU"){
                 if (($os -eq "Windows 10") -and (($buildnum -eq "2004") -or ($buildnum -eq "2009") -or ($buildnum -eq "20H2") -or ($buildnum -eq "21H1") -or ($buildnum -eq "21H2") -or ($buildnum -eq "22H2"))) {
@@ -1890,7 +2465,6 @@ Function Apply-Updates($class) {
                     Apply-LCU -packagepath $compound
                 }
                 elseif ($os -eq "Windows 11"){
-                    update-log -data "Windows 11 required LCU modification started..." -Class Information
                     Apply-LCU -packagepath $compound
                 }
                 
@@ -1907,6 +2481,7 @@ Function Apply-Updates($class) {
         {
         update-log -data "Failed to apply update" -class Warning
         update-log -data $_.Exception.Message -class Warning
+        throw
         }    
     }
 }
@@ -2368,23 +2943,231 @@ Function Select-Appx {
         "Microsoft.ZuneVideo_2019.19071.19011.0_neutral_~_8wekyb3d8bbwe"
 )
  
+    # Enterprise package names from the supplied business-edition ISOs; see docs\Appx-Removal.md.
+    $appxWin11_23H2 = @(
+        "Clipchamp.Clipchamp_2.2.8.0_neutral_~_yxz26nhyzhsrt",
+        "Microsoft.549981C3F5F10_3.2204.14815.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.BingNews_4.2.27001.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.BingWeather_4.53.33420.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.DesktopAppInstaller_2022.310.2333.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.GamingApp_2021.427.138.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.GetHelp_10.2201.421.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Getstarted_2021.2204.1.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.HEIFImageExtension_1.0.43012.0_x64__8wekyb3d8bbwe",
+        "Microsoft.HEVCVideoExtension_1.0.50361.0_x64__8wekyb3d8bbwe",
+        "Microsoft.MicrosoftOfficeHub_18.2204.1141.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MicrosoftSolitaireCollection_4.12.3171.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MicrosoftStickyNotes_4.2.2.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Paint_11.2201.22.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.People_2020.901.1724.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.PowerAutomateDesktop_10.0.3735.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.RawImageExtension_2.1.30391.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.ScreenSketch_2022.2201.12.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.SecHealthUI_1000.22621.1.0_x64__8wekyb3d8bbwe",
+        "Microsoft.StorePurchaseApp_12008.1001.113.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Todos_2.54.42772.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.VCLibs.140.00_14.0.30704.0_x64__8wekyb3d8bbwe",
+        "Microsoft.VP9VideoExtensions_1.0.50901.0_x64__8wekyb3d8bbwe",
+        "Microsoft.WebMediaExtensions_1.0.42192.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WebpImageExtension_1.0.42351.0_x64__8wekyb3d8bbwe",
+        "Microsoft.Windows.Photos_21.21030.25003.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsAlarms_2022.2202.24.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsCalculator_2020.2103.8.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsCamera_2022.2201.4.0_neutral_~_8wekyb3d8bbwe",
+        "microsoft.windowscommunicationsapps_16005.14326.20544.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsFeedbackHub_2022.106.2230.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsMaps_2022.2202.6.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsNotepad_11.2112.32.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsSoundRecorder_2021.2103.28.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsStore_22204.1400.4.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsTerminal_3001.12.10983.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Xbox.TCUI_1.23.28004.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxGameOverlay_1.47.2385.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxGamingOverlay_2.622.3232.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxIdentityProvider_12.50.6001.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxSpeechToTextOverlay_1.17.29001.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.YourPhone_1.22022.147.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.ZuneMusic_11.2202.46.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.ZuneVideo_2019.22020.10021.0_neutral_~_8wekyb3d8bbwe",
+        "MicrosoftCorporationII.QuickAssist_2022.414.1758.0_neutral_~_8wekyb3d8bbwe",
+        "MicrosoftWindows.Client.WebExperience_421.20070.195.0_neutral_~_cw5n1h2txyewy"
+    )
+    $appxWin11_24H2 = @(
+        "Clipchamp.Clipchamp_4.5.10920.0_neutral_~_yxz26nhyzhsrt",
+        "Microsoft.ApplicationCompatibilityEnhancements_1.2511.9.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.AV1VideoExtension_2.0.24.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.AVCEncoderVideoExtension_1.1.23.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.BingNews_4.11.6001.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.BingSearch_2022.1.43.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.BingWeather_4.54.63038.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.DesktopAppInstaller_2025.926.104.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.GamingApp_2026.514.51.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.GetHelp_10.2407.40222.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.HEIFImageExtension_1.2.48.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.HEVCVideoExtension_2.4.45.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MicrosoftOfficeHub_19.2506.56051.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MicrosoftSolitaireCollection_4.25.4290.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MicrosoftStickyNotes_6.1.5.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MPEG2VideoExtension_1.2.13.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.OutlookForWindows_1.0.0.0_neutral__8wekyb3d8bbwe",
+        "Microsoft.Paint_11.2601.440.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.PowerAutomateDesktop_11.2511.178.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.RawImageExtension_2.5.24.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.ScreenSketch_2022.2307.64.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.SecHealthUI_1000.26100.9711.0_x64__8wekyb3d8bbwe",
+        "Microsoft.StorePurchaseApp_22509.1400.2.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Todos_2.176.7601.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.VP9VideoExtensions_1.2.20.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WebMediaExtensions_2.1.38.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WebpImageExtension_1.2.31.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Windows.DevHome_0.100.128.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Windows.Photos_24.24070.23002.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsAlarms_2021.2512.0.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsCalculator_2021.2502.2.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsCamera_2022.2510.2.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsFeedbackHub_2.2607.201.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsNotepad_11.2605.34.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsSoundRecorder_2021.2512.0.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsStore_22604.1400.0.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsTerminal_3001.24.11911.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Xbox.TCUI_1.23.28005.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxGamingOverlay_7.325.7221.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxIdentityProvider_12.130.2510.6003_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxSpeechToTextOverlay_1.123.11001.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.YourPhone_1.26062.148.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.ZuneMusic_11.2512.10.0_neutral_~_8wekyb3d8bbwe",
+        "MicrosoftCorporationII.QuickAssist_2.0.56.0_neutral_~_8wekyb3d8bbwe",
+        "MicrosoftWindows.Client.WebExperience_526.17301.80.9_neutral_~_cw5n1h2txyewy",
+        "MicrosoftWindows.CrossDevice_1.26062.105.0_neutral_~_cw5n1h2txyewy",
+        "MSTeams_1.0.0.1_x64__8wekyb3d8bbwe"
+    )
+    $appxWin11_25H2 = @(
+        "Clipchamp.Clipchamp_4.5.10920.0_neutral_~_yxz26nhyzhsrt",
+        "Microsoft.ApplicationCompatibilityEnhancements_1.2511.9.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.AV1VideoExtension_2.0.24.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.AVCEncoderVideoExtension_1.1.23.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.BingNews_4.11.6001.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.BingSearch_2022.1.43.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.BingWeather_4.54.63038.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.DesktopAppInstaller_2025.926.104.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.GamingApp_2026.514.51.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.GetHelp_10.2407.40222.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.HEIFImageExtension_1.2.48.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.HEVCVideoExtension_2.4.45.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MicrosoftOfficeHub_19.2506.56051.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MicrosoftSolitaireCollection_4.25.4290.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MicrosoftStickyNotes_6.1.5.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MPEG2VideoExtension_1.2.13.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.OutlookForWindows_1.0.0.0_neutral__8wekyb3d8bbwe",
+        "Microsoft.Paint_11.2601.440.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.PowerAutomateDesktop_11.2511.178.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.RawImageExtension_2.5.24.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.ScreenSketch_2022.2307.64.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.SecHealthUI_1000.26100.9711.0_x64__8wekyb3d8bbwe",
+        "Microsoft.StorePurchaseApp_22509.1400.2.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Todos_2.176.7601.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.VP9VideoExtensions_1.2.20.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WebMediaExtensions_2.1.38.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WebpImageExtension_1.2.31.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Windows.DevHome_0.100.128.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Windows.Photos_24.24070.23002.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsAlarms_2021.2512.0.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsCalculator_2021.2502.2.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsCamera_2022.2510.2.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsFeedbackHub_2.2607.201.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsNotepad_11.2605.34.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsSoundRecorder_2021.2512.0.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsStore_22604.1400.0.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsTerminal_3001.24.11911.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Xbox.TCUI_1.23.28005.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxGamingOverlay_7.325.7221.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxIdentityProvider_12.130.2510.6003_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxSpeechToTextOverlay_1.123.11001.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.YourPhone_1.26062.148.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.ZuneMusic_11.2512.10.0_neutral_~_8wekyb3d8bbwe",
+        "MicrosoftCorporationII.QuickAssist_2.0.56.0_neutral_~_8wekyb3d8bbwe",
+        "MicrosoftWindows.Client.WebExperience_526.17301.80.9_neutral_~_cw5n1h2txyewy",
+        "MicrosoftWindows.CrossDevice_1.26062.105.0_neutral_~_cw5n1h2txyewy",
+        "MSTeams_1.0.0.1_x64__8wekyb3d8bbwe"
+    )
+    $appxWin11_26H2 = @(
+        "Clipchamp.Clipchamp_4.5.10920.0_neutral_~_yxz26nhyzhsrt",
+        "Microsoft.ApplicationCompatibilityEnhancements_1.2511.9.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.AV1VideoExtension_2.0.7.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.AVCEncoderVideoExtension_1.1.23.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.BingNews_4.11.6001.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.BingSearch_2022.1.43.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.BingWeather_4.54.63038.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.DesktopAppInstaller_2025.926.104.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.GamingApp_2026.514.51.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.GetHelp_10.2407.40222.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.HEIFImageExtension_1.2.36.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.HEVCVideoExtension_2.4.45.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MicrosoftOfficeHub_19.2506.56051.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MicrosoftSolitaireCollection_4.25.4290.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MicrosoftStickyNotes_6.1.5.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.MPEG2VideoExtension_1.2.13.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.OutlookForWindows_1.0.0.0_neutral__8wekyb3d8bbwe",
+        "Microsoft.Paint_11.2601.440.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.PowerAutomateDesktop_11.2511.178.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.RawImageExtension_2.5.24.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.ScreenSketch_2022.2307.64.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.SecHealthUI_1000.26100.9457.0_x64__8wekyb3d8bbwe",
+        "Microsoft.StorePurchaseApp_22509.1400.2.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Todos_2.176.7601.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.VP9VideoExtensions_1.2.20.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WebMediaExtensions_2.1.38.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WebpImageExtension_1.2.14.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Windows.DevHome_0.100.128.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Windows.Photos_24.24070.23002.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsAlarms_2021.2512.0.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsCalculator_2021.2502.2.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsCamera_2022.2510.2.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsFeedbackHub_2.2607.201.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsNotepad_11.2605.34.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsSoundRecorder_2021.2512.0.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsStore_22506.1400.2.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.WindowsTerminal_3001.24.11911.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.Xbox.TCUI_1.23.28005.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxGamingOverlay_7.325.7221.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxIdentityProvider_12.130.2510.6003_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.XboxSpeechToTextOverlay_1.123.11001.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.YourPhone_1.26062.148.0_neutral_~_8wekyb3d8bbwe",
+        "Microsoft.ZuneMusic_11.2512.10.0_neutral_~_8wekyb3d8bbwe",
+        "MicrosoftCorporationII.QuickAssist_2.0.56.0_neutral_~_8wekyb3d8bbwe",
+        "MicrosoftWindows.Client.WebExperience_526.17301.80.9_neutral_~_cw5n1h2txyewy",
+        "MicrosoftWindows.CrossDevice_1.26062.105.0_neutral_~_cw5n1h2txyewy",
+        "MSTeams_1.0.0.1_x64__8wekyb3d8bbwe"
+    )
+
     $OS = get-windowstype
     #$buildnum = get-winvernum
     $buildnum = $WPFSourceWimTBVersionNum.text
+    if (-not (Test-SourceWimSelected)) { return }
 
+    $catalog = $null
     if ($OS -eq "Windows 10"){
-        if ($buildnum -eq "1909"){$exappxs = write-output $appx1903 | out-gridview -title "Select apps to remove" -passthru}
-        if ($buildnum -eq "1809"){$exappxs = write-output $appx1809 | out-gridview -title "Select apps to remove" -passthru}
-        if (($buildnum -eq "2009") -or ($buildnum -eq "20H2")){$exappxs = write-output $appx2009 | out-gridview -title "Select apps to remove" -passthru}
-        if ($buildnum -eq "21H1"){$exappxs = write-output $appx21H1 | out-gridview -title "Select apps to remove" -passthru}
-        if ($buildnum -eq "21H2"){$exappxs = write-output $appxWin10_21H2 | out-gridview -title "Select apps to remove" -passthru}            
-        if ($buildnum -eq "22H2"){$exappxs = write-output $appxWin10_22H2 | out-gridview -title "Select apps to remove" -passthru}    
+        if ($buildnum -eq "1909"){$catalog = $appx1903}
+        if ($buildnum -eq "1809"){$catalog = $appx1809}
+        if (($buildnum -eq "2009") -or ($buildnum -eq "20H2")){$catalog = $appx2009}
+        if ($buildnum -eq "21H1"){$catalog = $appx21H1}
+        if ($buildnum -eq "21H2"){$catalog = $appxWin10_21H2}
+        if ($buildnum -eq "22H2"){$catalog = $appxWin10_22H2}
 
         }
     if ($OS -eq "Windows 11"){
-        if ($buildnum -eq "21H2"){$exappxs = write-output $appxWin11_21H2 | out-gridview -title "Select apps to remove" -passthru}
-        if ($buildnum -eq "22H2"){$exappxs = write-output $appxWin11_22H2 | out-gridview -title "Select apps to remove" -passthru}
+        if ($buildnum -eq "21H2"){$catalog = $appxWin11_21H2}
+        if ($buildnum -eq "22H2"){$catalog = $appxWin11_22H2}
+        if ($buildnum -eq "23H2"){$catalog = $appxWin11_23H2}
+        if ($buildnum -eq "24H2"){$catalog = $appxWin11_24H2}
+        if ($buildnum -eq "25H2"){$catalog = $appxWin11_25H2}
+        if ($buildnum -eq "26H2"){$catalog = $appxWin11_26H2}
         }
+
+    #Offer app names only. The version in the image is looked up during removal.
+    if ($catalog){
+        $exappxs = $catalog | ForEach-Object { ($_ -split '_')[0] } | Sort-Object -Unique | out-gridview -title "Select apps to remove" -passthru
+    }
 
     if ($exappxs -eq $null) {
         Update-Log -Data "No apps were selected" -Class Warning
@@ -2395,23 +3178,35 @@ Function Select-Appx {
             Update-Log -Data $exappx -Class Information
         }
 
-        $WPFAppxTextBox.Text = $exappxs
+        $WPFAppxTextBox.Text = $exappxs -join "`r`n"
         return $exappxs
     }
 }
 
-#Function to remove appx packages
+#Function to remove appx packages. Apps are matched by name, so full package names from older configs also work.
 function remove-appx($array) {
-    $exappxs = $array
+    $names = @($array -split '\s+' | Where-Object { $_ } | ForEach-Object { ($_ -split '_')[0] } | Select-Object -Unique)
     update-log -data "Starting AppX removal" -class Information
-    foreach ($exappx in $exappxs) {
-        try{
-        Remove-AppxProvisionedPackage -Path $WPFMISMountTextBox.Text -PackageName $exappx -ErrorAction Stop | Out-Null
-        update-log -data "Removing $exappx" -Class Information
-        }
-        catch{
-        update-log -Data "Failed to remove $exappx" -Class Error
+    try{
+        $installed = @(Get-AppxProvisionedPackage -Path $WPFMISMountTextBox.Text -ErrorAction Stop)
+    }
+    catch{
+        update-log -Data "Couldn't read the apps in the image. No apps were removed" -Class Error
         update-log -Data $_.Exception.Message -Class Error
+        return
+    }
+    foreach ($name in $names) {
+        $exappxs = @($installed.PackageName | Where-Object { ($_ -split '_')[0] -eq $name })
+        if ($exappxs.Count -eq 0) { update-log -Data "$name is not present in the image. Skipping" -Class Information }
+        foreach ($exappx in $exappxs) {
+            try{
+            update-log -data "Removing $exappx" -Class Information
+            Remove-AppxProvisionedPackage -Path $WPFMISMountTextBox.Text -PackageName $exappx -ErrorAction Stop | Out-Null
+            }
+            catch{
+            update-log -Data "Failed to remove $exappx" -Class Error
+            update-log -Data $_.Exception.Message -Class Error
+            }
         }
     }
     return
@@ -2557,7 +3352,7 @@ function save-config{
         DriverPath4      = $WPFDriverDir4TextBox.text
         DriverPath5      = $WPFDriverDir5TextBox.text
         AppxIsEnabled    = $WPFAppxCheckBox.IsChecked
-        AppxSelected     = $WPFAppxTextBox.Text
+        AppxSelected     = $WPFAppxTextBox.Text.Trim() -replace '\s+', ' '
         WIMName          = $WPFMISWimNameTextBox.text
         WIMPath          = $WPFMISWimFolderTextBox.text
         MountPath        = $WPFMISMountTextBox.text
@@ -2566,7 +3361,9 @@ function save-config{
         LPsEnabled       = $WPFCustomCBLangPacks.IsChecked
         LXPsEnabled      = $WPFCustomCBLEP.IsChecked
         FODsEnabled      = $WPFCustomCBFOD.IsChecked
+        InboxAppsEnabled = $WPFCustomCBInboxApps.IsChecked
         LPListBox        = $WPFCustomLBLangPacks.items
+        DefaultLanguage  = $WPFCustomCBDefaultLanguage.SelectedItem
         LXPListBox       = $WPFCustomLBLEP.Items
         FODListBox       = $WPFCustomLBFOD.Items
         PauseAfterMount  = $WPFMISCBPauseMount.IsChecked
@@ -2601,6 +3398,7 @@ function save-config{
         ApplyDynamicCB   = $WPFMISCBDynamicUpdates.IsChecked
         UpdateBootCB     = $WPFMISCBBootWIM.IsChecked
         DoNotCreateWIMCB = $WPFMISCBNoWIM.IsChecked
+        VerifyImage      = $WPFMISCBVerifyImage.IsChecked
         CreateISO        = $WPFMISCBISO.IsChecked
         ISOFileName      = $WPFMISTBISOFileName.Text
         ISOFilePath      = $WPFMISTBFilePath.Text
@@ -2674,16 +3472,19 @@ function load-config($filename) {
         $WPFDriverDir4TextBox.text = $settings.DriverPath4
         $WPFDriverDir5TextBox.text = $settings.DriverPath5
         $WPFAppxCheckBox.IsChecked = $settings.AppxIsEnabled
-        $WPFAppxTextBox.text = $settings.AppxSelected -split " "
+        # Nothing had been selected when the config was saved if it holds the box's placeholder text.
+        $savedAppx = if ($settings.AppxSelected -ne 'Select the apps to remove...') { $settings.AppxSelected -split " " }
+        $WPFAppxTextBox.text = if ($savedAppx) { $savedAppx -join "`r`n" } else { "$($settings.AppxSelected)" }
         $WPFMISWimNameTextBox.text = $settings.WIMName
         $WPFMISWimFolderTextBox.text = $settings.WIMPath
         $WPFMISMountTextBox.text = $settings.MountPath
-        $global:SelectedAppx = $settings.AppxSelected -split " "
+        $global:SelectedAppx = $savedAppx
         $WPFMISDotNetCheckBox.IsChecked = $settings.DotNetEnabled
         $WPFMISOneDriveCheckBox.IsChecked = $settings.OneDriveEnabled
         $WPFCustomCBLangPacks.IsChecked = $settings.LPsEnabled
         $WPFCustomCBLEP.IsChecked = $settings.LXPsEnabled  
         $WPFCustomCBFOD.IsChecked = $settings.FODsEnabled
+        $WPFCustomCBInboxApps.IsChecked = [bool]$settings.InboxAppsEnabled
 
         $WPFMISCBPauseMount.IsChecked = $settings.PauseAfterMount 
         $WPFMISCBPauseDismount.IsChecked = $settings.PauseBeforeDM  
@@ -2700,7 +3501,8 @@ function load-config($filename) {
         $WPFCMTBSitecode.Text = $settings.CMSiteCode     
         $WPFCMTBSiteServer.Text = $settings.CMSiteServer 
         $WPFCMCBDPDPG.SelectedItem = $settings.CMDPGroup    
-        $WPFUSCBSelectCatalogSource.SelectedItem = $settings.UpdateSource 
+        # $WPFUSCBSelectCatalogSource.SelectedItem = $settings.UpdateSource
+        $WPFUSCBSelectCatalogSource.SelectedItem = $(if ($settings.UpdateSource -eq "OSDSUS") { "Patch Paladin" } else { $settings.UpdateSource })
         $WPFMISCBCheckForUpdates.IsChecked = $settings.UpdateMIS
         
         $WPFCMCBImageVerAuto.IsChecked = $settings.AutoFillVersion
@@ -2717,6 +3519,8 @@ function load-config($filename) {
         $WPFMISCBDynamicUpdates.IsChecked = $settings.ApplyDynamicCB
         $WPFMISCBBootWIM.IsChecked = $settings.UpdateBootCB     
         $WPFMISCBNoWIM.IsChecked = $settings.DoNotCreateWIMCB 
+        # On unless it was saved unticked. Older configs don't have the setting.
+        $WPFMISCBVerifyImage.IsChecked = $settings.VerifyImage -ne $false
         $WPFMISCBISO.IsChecked = $settings.CreateISO        
         $WPFMISTBISOFileName.Text = $settings.ISOFileName      
         $WPFMISTBFilePath.Text = $settings.ISOFilePath      
@@ -2750,6 +3554,7 @@ function load-config($filename) {
         foreach ($FOD in $FODs){$WPFCustomLBFOD.Items.Add($FOD) | out-null}
         foreach ($DP in $DPs){$WPFCMLBDPs.Items.Add($DP) | Out-null}
         foreach ($REG in $REGs){$WPFCustomLBRegistry.Items.Add($REG) | Out-null}
+        Update-DefaultLanguageList -Selected $settings.DefaultLanguage
 
 
         import-wiminfo -IndexNumber $WPFSourceWimIndexTextBox.text -SkipUserConfirmation
@@ -2766,10 +3571,41 @@ function load-config($filename) {
     }
 
     catch
-    { update-log -data "Could not import from $filename" -Class Error }
+    {
+        update-log -data "Could not import from $filename. $($_.Exception.Message)" -Class Error
+        invoke-checkboxcleanup
+        # Building now would use whatever settings were loaded before this file.
+        if ($auto -eq $true) { throw "The config file could not be loaded." }
+        return
+    }
 
     invoke-checkboxcleanup
+    if ($settings) { Test-ConfigInboxApps -Settings $settings }
     Update-Log -data "Config file loaded successfully" -Class Information
+}
+
+#Function to check that the Inbox Apps a config needs are imported. Command line builds fail; the UI loads the config and warns.
+function Test-ConfigInboxApps($Settings){
+    if ((get-windowstype) -ne 'Windows 11') { return }
+    $winver = get-winvernum
+    if (-not $winver) { $winver = $WPFSourceWimTBVersionNum.text }
+    $inboxApps = Get-ExistingImport -Type 'Inbox Apps' -WinOS 'Windows 11' -Winver $winver
+
+    if ($WPFCustomCBInboxApps.IsChecked -ne $true) {
+        # A saved, cleared check box is the user's choice. Configs from before the setting existed need the apps for their language packs.
+        if ($Settings.ContainsKey('InboxAppsEnabled') -or $Settings.LPsEnabled -ne $true -or -not $inboxApps) { return }
+        $WPFCustomCBInboxApps.IsChecked = $true
+        Update-Log -Data "This config has language packs but predates the Inbox Apps setting. Reinstall Inbox Apps has been selected." -Class Information
+    }
+    if ($inboxApps.Complete) {
+        Update-Log -Data "Config check: $($inboxApps.Status)" -Class Information
+        return
+    }
+    if ($auto -eq $true) {
+        $reason = if ($inboxApps) { $inboxApps.Status } else { "Inbox Apps are not available for Windows 11 $winver." }
+        throw "This config needs the Inbox Apps for Windows 11 $winver. $reason"
+    }
+    Show-MissingInboxApps -Winver $winver -Status $inboxApps.Status
 }
 
 #Function to select configuration file
@@ -2789,7 +3625,6 @@ function reset-MISCheckBox {
 
     If ($WPFJSONEnableCheckBox.IsChecked -eq $true) {
         $WPFJSONButton.IsEnabled = $True
-        $WPFMISJSONTextBox.Text = "True"
     }
     If ($WPFDriverCheckBox.IsChecked -eq $true) {
         $WPFDriverDir1Button.IsEnabled = $True
@@ -2797,14 +3632,9 @@ function reset-MISCheckBox {
         $WPFDriverDir3Button.IsEnabled = $True
         $WPFDriverDir4Button.IsEnabled = $True
         $WPFDriverDir5Button.IsEnabled = $True
-        $WPFMISDriverTextBox.Text = "True"
-    }
-    If ($WPFUpdatesEnableCheckBox.IsChecked -eq $true) {
-        $WPFMISUpdatesTextBox.Text = "True"
     }
     If ($WPFAppxCheckBox.IsChecked -eq $true) {
         $WPFAppxButton.IsEnabled = $True
-        $WPFMISAppxTextBox.Text = "True"
     }
     If ($WPFCustomCBEnableApp.IsChecked -eq $true){$WPFCustomBDefaultApp.IsEnabled = $True}
     If ($WPFCustomCBEnableStart.IsChecked -eq $true){$WPFCustomBStartMenu.IsEnabled = $True}
@@ -2818,9 +3648,26 @@ function reset-MISCheckBox {
 #Function to run WIM Witch from a config file
 function run-configfile($filename) {
     Update-Log -Data "Loading the config file: $filename" -Class Information
+    try {
     load-config -filename $filename 
+    }
+    catch {
+        Update-Log -Data "FAILED: $filename was not built. $($_.Exception.Message)" -Class Error
+        $script:FailedConfigs = @($script:FailedConfigs | Where-Object { $_ }) + $filename
+        return
+    }
     Update-Log -Data "Starting auto mode with the config file $filename" -Class Information
+    $script:UpdateCheckFailed = $false
+    $script:ImageCheckFailed = $false
     MakeItSo -appx $global:SelectedAppx 
+    if ($script:UpdateCheckFailed) {
+        Update-Log -Data "FAILED: $filename was not built. The update check failed." -Class Error
+        $script:FailedConfigs = @($script:FailedConfigs | Where-Object { $_ }) + $filename
+    }
+    if ($script:ImageCheckFailed) {
+        Update-Log -Data "PROBLEMS FOUND: The image check for $filename did not pass." -Class Error
+        $script:ProblemConfigs = @($script:ProblemConfigs | Where-Object { $_ }) + $filename
+    }
 }
 
 #Function to display text on closing of the script or wpf window
@@ -2959,7 +3806,7 @@ function check-name {
             if ($renamestatus -eq "stop") { return "stop" }
         }
         if ($conflict -eq "overwrite") {
-            Write-Host "overwrite action"
+            update-log -Data "$WIMpath already exists and will be overwritten" -Class Warning
             return
         }
         if ($conflict -eq "stop") {
@@ -3124,6 +3971,11 @@ function import-iso{
         if ($wimversion -like '10.0.22000.*') { $version = "21H2" }
         if ($wimversion -like '10.0.20348.*') { $version = "21H2" }
         if ($wimversion -like '10.0.22621.*') { $version = "22H2" }
+        if ($wimversion -like '10.0.22631.*') { $version = "23H2" }
+        if ($wimversion -like '10.0.26100.*') { $version = "24H2" }
+        if ($wimversion -like '10.0.26200.*') { $version = "25H2" }
+        if ($wimversion -like '10.0.28000.*') { $version = "26H1" }
+        if ($wimversion -like '10.0.26300.*') { $version = "26H2" }
 
 
         return $version
@@ -3208,7 +4060,7 @@ function import-iso{
         $global:Win10VerDet = $null
         invoke-19041select
         if ($global:Win10VerDet -eq $null){
-            write-host "cancelling"
+            Update-Log -Data "Windows 10 version selection was canceled. Stopping the import..." -Class Warning
             return
             }
             else
@@ -3218,7 +4070,7 @@ function import-iso{
             }
         
         if ($version -eq "20H2"){$version = "2009"}
-        write-host $version
+        Update-Log -Data "Windows 10 version $version selected" -Class Information
     }
 
     } catch {
@@ -3314,7 +4166,8 @@ function import-iso{
 
             }
             catch {
-                Update-Log -Data "Couldn't creating new folder in DotNet imports folder" -Class Error
+                Update-Log -Data "Couldn't create new folder in DotNet imports folder" -Class Error
+                invoke-removeISOmount -inputObject $isomount
                 return
             }
         }
@@ -3327,6 +4180,7 @@ function import-iso{
         }
         catch {
             Update-Log -Data "Couldn't copy the .Net binaries" -Class Error
+            invoke-removeISOmount -inputObject $isomount
             return
         }
     }
@@ -3547,53 +4401,161 @@ catch {
     }
 }
 
-#Function to download current OneDrive client
+function Save-OneDriveInstaller {
+    param(
+        [Parameter(Mandatory)][string]$DownloadUrl,
+        [Parameter(Mandatory)][string]$DownloadPath,
+        [Parameter(Mandatory)][string]$DownloadFile
+    )
+
+    $partial = $null
+    try {
+        $response = Invoke-WebRequest -Uri $DownloadUrl -Method Head -UseBasicParsing -ErrorAction Stop
+        $resolvedUrl = $response.BaseResponse.ResponseUri.AbsoluteUri
+        if ($response.BaseResponse.ResponseUri.AbsolutePath -notmatch '/Win/(?:Prod|Installers)/(\d+\.\d+\.\d+\.\d+)/') {
+            throw "Cannot determine OneDrive version from '$resolvedUrl'."
+        }
+        $remoteText = $Matches[1]
+        $remoteVersion = [version]$remoteText
+        Update-Log -Data "OneDrive download version: $remoteText ($resolvedUrl)" -Class Information
+        $target = Join-Path $DownloadPath $DownloadFile
+        if (Test-Path -LiteralPath $target -PathType Leaf) {
+            $localText = (Get-Item -LiteralPath $target -ErrorAction Stop).VersionInfo.FileVersion
+            $localVersion = [version]'0.0.0.0'
+            if ([version]::TryParse($localText, [ref]$localVersion)) {
+                Update-Log -Data "Existing OneDrive installer version: $localText" -Class Information
+                if ($localVersion -eq $remoteVersion) {
+                    Update-Log -Data 'OneDrive installer already matches the download version; skipping download.' -Class Information
+                    return
+                }
+                if ($localVersion -gt $remoteVersion) {
+                    Update-Log -Data "Keeping newer local OneDrive installer $localText; download link offers $remoteText." -Class Warning
+                    return
+                }
+            }
+            else {
+                Update-Log -Data 'Existing OneDrive installer has no valid file version; downloading a verified replacement.' -Class Warning
+            }
+        }
+        if (-not (Test-Path -LiteralPath $DownloadPath -PathType Container)) {
+            New-Item -Path $DownloadPath -ItemType Directory -Force -ErrorAction Stop | Out-Null
+        }
+        $partial = Join-Path $DownloadPath ($DownloadFile + '.' + [guid]::NewGuid().ToString('N') + '.partial')
+        Invoke-WebRequest -Uri $resolvedUrl -OutFile $partial -UseBasicParsing -ErrorAction Stop
+        $downloadedText = (Get-Item -LiteralPath $partial -ErrorAction Stop).VersionInfo.FileVersion
+        $downloadedVersion = [version]'0.0.0.0'
+        if (-not [version]::TryParse($downloadedText, [ref]$downloadedVersion) -or $downloadedVersion -ne $remoteVersion) {
+            throw "OneDrive installer version '$downloadedText' does not match expected version '$remoteText'."
+        }
+        Move-Item -LiteralPath $partial -Destination $target -Force -ErrorAction Stop
+        Update-Log -Data "OneDrive download complete; verified version $downloadedText." -Class Information
+    }
+    catch {
+        Update-Log -Data "OneDrive download validation failed: $($_.Exception.Message)" -Class Error
+        throw
+    }
+    finally {
+        if ($partial -and (Test-Path -LiteralPath $partial -PathType Leaf)) {
+            Remove-Item -LiteralPath $partial -Force -ErrorAction Stop
+        }
+    }
+}
+
+#Function to download current OneDrive client. The 32-bit version is only needed for Windows 10 1809, which ships with it
 #Most of this was stolen from David Segura @SeguraOSD
-function download-onedrive{
-    #https://go.microsoft.com/fwlink/p/?LinkID=844652 -Possible new link location.
-    #https://go.microsoft.com/fwlink/?linkid=2181064 - x64 installer
+function download-onedrive([switch]$Include32Bit){
+    #https://go.microsoft.com/fwlink/p/?LinkID=844652 - current x64 installer
+    #https://go.microsoft.com/fwlink/?linkid=2181064 - old x64 link, still offers version 22.151
     
 
-    update-log -Data "Downloading latest 32-bit OneDrive agent installer..." -class Information
+    if ($Include32Bit) {
+    # update-log -Data "Downloading latest 32-bit OneDrive agent installer..." -class Information
+    update-log -Data "Checking 32-bit OneDrive agent installer version..." -class Information
     $DownloadUrl = 'https://go.microsoft.com/fwlink/p/?LinkId=248256'
     $DownloadPath = "$PSScriptRoot\updates\OneDrive"
     $DownloadFile = 'OneDriveSetup.exe'
 
-    if (!(Test-Path "$DownloadPath")) {New-Item -Path $DownloadPath -ItemType Directory -Force | Out-Null}
-    Invoke-WebRequest -Uri $DownloadUrl -OutFile "$DownloadPath\$DownloadFile"
-    if (Test-Path "$DownloadPath\$DownloadFile") {
-        Update-Log -Data 'OneDrive Download Complete' -Class Information
-        } else {
-        Update-log -Data 'OneDrive could not be downloaded' -Class Error
+    # if (!(Test-Path "$DownloadPath")) {New-Item -Path $DownloadPath -ItemType Directory -Force | Out-Null}
+    # Invoke-WebRequest -Uri $DownloadUrl -OutFile "$DownloadPath\$DownloadFile"
+    # if (Test-Path "$DownloadPath\$DownloadFile") {
+    # Update-Log -Data 'OneDrive Download Complete' -Class Information
+    # } else {
+    # Update-log -Data 'OneDrive could not be downloaded' -Class Error
+    # }
+    Save-OneDriveInstaller -DownloadUrl $DownloadUrl -DownloadPath $DownloadPath -DownloadFile $DownloadFile
     }
 
 
-    update-log -Data "Downloading latest 64-bit OneDrive agent installer..." -class Information
-    $DownloadUrl = 'https://go.microsoft.com/fwlink/?linkid=2181064'
+    # update-log -Data "Downloading latest 64-bit OneDrive agent installer..." -class Information
+    update-log -Data "Checking 64-bit OneDrive agent installer version..." -class Information
+    $DownloadUrl = 'https://go.microsoft.com/fwlink/p/?LinkID=844652'
     $DownloadPath = "$PSScriptRoot\updates\OneDrive\x64"
     $DownloadFile = 'OneDriveSetup.exe'
 
-    if (!(Test-Path "$DownloadPath")) {New-Item -Path $DownloadPath -ItemType Directory -Force | Out-Null}
-    Invoke-WebRequest -Uri $DownloadUrl -OutFile "$DownloadPath\$DownloadFile"
-    if (Test-Path "$DownloadPath\$DownloadFile") {
-        Update-Log -Data 'OneDrive Download Complete' -Class Information
-        } else {
-        Update-log -Data 'OneDrive could not be downloaded' -Class Error
-    }
+    # if (!(Test-Path "$DownloadPath")) {New-Item -Path $DownloadPath -ItemType Directory -Force | Out-Null}
+    # Invoke-WebRequest -Uri $DownloadUrl -OutFile "$DownloadPath\$DownloadFile"
+    # if (Test-Path "$DownloadPath\$DownloadFile") {
+    # Update-Log -Data 'OneDrive Download Complete' -Class Information
+    # } else {
+    # Update-log -Data 'OneDrive could not be downloaded' -Class Error
+    # }
+    Save-OneDriveInstaller -DownloadUrl $DownloadUrl -DownloadPath $DownloadPath -DownloadFile $DownloadFile
 
 }
 
-#function to copy new OneDrive client installer to mount path
+#Function to read the version in the file properties of a OneDrive installer. Returns nothing if there isn't a valid one
+function Get-OneDriveInstallerVersion($Path){
+    $version = [version]'0.0.0.0'
+    if ([version]::TryParse((Get-Item -LiteralPath $Path -ErrorAction Stop).VersionInfo.FileVersion, [ref]$version)) { return $version }
+}
+
+#function to copy new OneDrive client installer to mount path, only if it is newer than the one in the image
 function copy-onedrive{
-    update-log -data "Updating OneDrive x86 client" -class information
-    try{
-    update-log -Data "Setting ACL on the original OneDriveSetup.exe file" -Class Information
     $mountpath = $WPFMISMountTextBox.text
 
-    $AclBAK = Get-Acl "$mountpath\Windows\SysWOW64\OneDriveSetup.exe"
+    # Windows 11 ships with the 64-bit installer in System32. Windows 10 1809 ships with the 32-bit one in SysWOW64.
+    if (Test-Path -LiteralPath "$mountpath\Windows\System32\OneDriveSetup.exe" -PathType Leaf) {
+        update-log -data "Updating OneDrive x64 client" -class information
+        $targetfolder = "$mountpath\Windows\System32"
+        $source = "$PSScriptRoot\updates\OneDrive\x64\OneDriveSetup.exe"
+    }
+    elseif (Test-Path -LiteralPath "$mountpath\Windows\SysWOW64\OneDriveSetup.exe" -PathType Leaf) {
+        update-log -data "Updating OneDrive x86 client" -class information
+        $targetfolder = "$mountpath\Windows\SysWOW64"
+        $source = "$PSScriptRoot\updates\OneDrive\OneDriveSetup.exe"
+    }
+    else {
+        Update-Log -Data "This image has no OneDrive installer to update. Skipping..." -Class Warning
+        return
+    }
+    $target = "$targetfolder\OneDriveSetup.exe"
+
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+        Update-Log -Data "The OneDrive installer has not been downloaded. Leaving the one in the image unchanged." -Class Warning
+        return
+    }
+    try {
+        $imageVersion = Get-OneDriveInstallerVersion -Path $target
+        $newVersion = Get-OneDriveInstallerVersion -Path $source
+        if (-not $imageVersion -or -not $newVersion) { throw "The installer has no valid file version." }
+    }
+    catch {
+        Update-Log -Data "Couldn't compare the OneDrive versions. Leaving the one in the image unchanged. $($_.Exception.Message)" -Class Warning
+        return
+    }
+    Update-Log -Data "OneDrive installer version in the image: $imageVersion. Downloaded version: $newVersion" -Class Information
+    if ($newVersion -le $imageVersion) {
+        Update-Log -Data "The OneDrive installer in the image is already the same or newer. Skipping..." -Class Information
+        return
+    }
+
+    try{
+    update-log -Data "Setting ACL on the original OneDriveSetup.exe file" -Class Information
+
+    $AclBAK = Get-Acl $target
     $user = $env:USERDOMAIN + '\' + $env:USERNAME   
     $Account = New-Object -TypeName System.Security.Principal.NTAccount -ArgumentList $user
-    $item = Get-Item "$mountpath\Windows\SysWOW64\OneDriveSetup.exe"
+    $item = Get-Item $target
     
     $Acl = $null # Reset the $Acl variable to $null
     $Acl = Get-Acl -Path $Item.FullName # Get the ACL from the item
@@ -3603,59 +4565,7 @@ function copy-onedrive{
 
     $Ar = New-Object System.Security.AccessControl.FileSystemAccessRule($user, "FullControl", "Allow")
     $Acl.SetAccessRule($Ar)
-    Set-Acl "$mountpath\Windows\SysWOW64\OneDriveSetup.exe" $Acl -ErrorAction Stop |out-null
-    
-    update-log -Data "ACL successfully updated. Continuing..."
-    }
-    catch{
-    Update-Log -data "Couldn't set the ACL on the original file" -Class Error
-    return
-    } 
-    
-    try{
-    
-   
-    Update-Log -data "Copying updated OneDrive agent installer..." -Class Information
-    copy-item "$PSScriptRoot\updates\OneDrive\OneDriveSetup.exe" -Destination "$mountpath\Windows\SysWOW64" -Force -ErrorAction Stop
-    Update-Log -Data "OneDrive installer successfully copied." -Class Information
-    }
-    catch{
-    Update-Log -data "Couldn't copy the OneDrive installer file." -class Error
-    Update-Log -data $_.Exception.Message -Class Error
-    return
-    }
-
-    try{
-    update-log -data "Restoring original ACL to OneDrive installer." -Class Information
-    Set-Acl "$mountpath\Windows\SysWOW64\OneDriveSetup.exe" $AclBAK -ErrorAction Stop |out-null
-    update-log -data "Restoration complete" -Class Information
-    }
-    catch{
-    Update-Log "Couldn't restore original ACLs. Continuing." -Class Error
-    }
-}
-
-#function to copy new OneDrive client installer to mount path
-function copy-onedrivex64{
-    update-log -data "Updating OneDrive x64 client" -class information
-    try{
-    update-log -Data "Setting ACL on the original OneDriveSetup.exe file" -Class Information
-    $mountpath = $WPFMISMountTextBox.text
-
-    $AclBAK = Get-Acl "$mountpath\Windows\System32\OneDriveSetup.exe"
-    $user = $env:USERDOMAIN + '\' + $env:USERNAME   
-    $Account = New-Object -TypeName System.Security.Principal.NTAccount -ArgumentList $user
-    $item = Get-Item "$mountpath\Windows\System32\OneDriveSetup.exe"
-    
-    $Acl = $null # Reset the $Acl variable to $null
-    $Acl = Get-Acl -Path $Item.FullName # Get the ACL from the item
-    $Acl.SetOwner($Account) # Update the in-memory ACL
-    Set-Acl -Path $Item.FullName -AclObject $Acl -ErrorAction Stop  # Set the updated ACL on the target item
-    update-log -Data "Ownership of OneDriveSetup.exe siezed" -Class Information
-
-    $Ar = New-Object System.Security.AccessControl.FileSystemAccessRule($user, "FullControl", "Allow")
-    $Acl.SetAccessRule($Ar)
-    Set-Acl "$mountpath\Windows\System32\OneDriveSetup.exe" $Acl -ErrorAction Stop |out-null
+    Set-Acl $target $Acl -ErrorAction Stop |out-null
     
     update-log -Data "ACL successfully updated. Continuing..."
     }
@@ -3667,7 +4577,7 @@ function copy-onedrivex64{
     try{
        
     Update-Log -data "Copying updated OneDrive agent installer..." -Class Information
-    copy-item "$PSScriptRoot\updates\OneDrive\x64\OneDriveSetup.exe" -Destination "$mountpath\Windows\System32" -Force -ErrorAction Stop
+    copy-item $source -Destination $targetfolder -Force -ErrorAction Stop
     Update-Log -Data "OneDrive installer successfully copied." -Class Information
     }
     catch{
@@ -3678,11 +4588,607 @@ function copy-onedrivex64{
 
     try{
     update-log -data "Restoring original ACL to OneDrive installer." -Class Information
-    Set-Acl "$mountpath\Windows\System32\OneDriveSetup.exe" $AclBAK -ErrorAction Stop |out-null
+    Set-Acl $target $AclBAK -ErrorAction Stop |out-null
     update-log -data "Restoration complete" -Class Information
     }
     catch{
     Update-Log "Couldn't restore original ACLs. Continuing." -Class Error
+    }
+}
+
+function Get-LpFodMedia($Winver) {
+    switch ($Winver) {
+        { $_ -in '22H2', '23H2' } {
+            [pscustomobject]@{
+                Version = '22H2'; Build = 22621; Architecture = 'amd64'
+                FileName = '22621.1.220506-1250.ni_release_amd64fre_CLIENT_LOF_PACKAGES_OEM.iso'
+                Uri = 'https://software-static.download.prss.microsoft.com/dbazure/988969d5-f34g-4e03-ac9d-1f9786c66749/22621.1.220506-1250.ni_release_amd64fre_CLIENT_LOF_PACKAGES_OEM.iso'
+                Length = 7205206016L; Sha256 = $null
+            }
+        }
+        { $_ -in '24H2', '25H2', '26H2' } {
+            [pscustomobject]@{
+                Version = '24H2'; Build = 26100; Architecture = 'amd64'
+                FileName = '26100.1.240331-1435.ge_release_amd64fre_CLIENT_LOF_PACKAGES_OEM.iso'
+                Uri = 'https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1.240331-1435.ge_release_amd64fre_CLIENT_LOF_PACKAGES_OEM.iso'
+                Length = 6251841536L; Sha256 = $null
+            }
+        }
+        default { throw "No verified ISO download mapping for Windows 11 $Winver. Use matching local media." }
+    }
+}
+
+function Get-InboxAppsMedia($Winver) {
+    switch ($Winver) {
+        { $_ -in '22H2', '23H2' } {
+            [pscustomobject]@{
+                Version = '22H2'; Build = 22621; Architecture = 'amd64'
+                FileName = '22621.2501.231009-1937.ni_release_svc_prod3_amd64fre_InboxApps.iso'
+                Uri = 'https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/22621.2501.231009-1937.ni_release_svc_prod3_amd64fre_InboxApps.iso'
+                Length = 4305571840L; Sha256 = $null
+            }
+        }
+        { $_ -in '24H2', '25H2', '26H2' } {
+            [pscustomobject]@{
+                Version = '24H2'; Build = 26100; Architecture = 'amd64'
+                FileName = '26100.9457.260912-0409.ge_release_svc_im_amd64fre_InboxApps.iso'
+                Uri = 'https://software-static.download.prss.microsoft.com/dbazure/26100.9457.260912-0409.ge_release_svc_im_amd64fre_InboxApps.iso'
+                Length = 5648132096L; Sha256 = $null
+            }
+        }
+        default { throw "No Inbox Apps media mapping for Windows 11 $Winver." }
+    }
+}
+
+function Get-InboxAppsSource($Source) {
+    $folder = Get-Item -LiteralPath $Source -ErrorAction Stop
+    if (-not $folder.PSIsContainer) { throw 'Select an Inbox Apps packages folder or its parent.' }
+    $child = Join-Path $folder.FullName 'packages'
+    if (Test-Path -LiteralPath $child -PathType Container) { $folder = Get-Item -LiteralPath $child -ErrorAction Stop }
+    if (-not @(Get-ChildItem -LiteralPath $folder.FullName -File -ErrorAction Stop | Where-Object Extension -in '.msixbundle', '.appxbundle').Count) {
+        throw 'No Inbox Apps packages found in the selected source.'
+    }
+    return $folder.FullName
+}
+
+function Read-InboxAppManifest($Stream, $Name) {
+    $archive = [IO.Compression.ZipArchive]::new($Stream, [IO.Compression.ZipArchiveMode]::Read)
+    try {
+        $entry = $archive.GetEntry($Name)
+        if (-not $entry) { return $null }
+        $reader = [IO.StreamReader]::new($entry.Open())
+        try { return [xml]$reader.ReadToEnd() }
+        finally { $reader.Dispose() }
+    }
+    finally { $archive.Dispose() }
+}
+
+# Returns nothing for packages that cannot run on x64.
+function Get-InboxAppPackage($Path) {
+    Add-Type -AssemblyName System.IO.Compression, System.Core
+    $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+    # Bundles are read through a memory map because nested packages can exceed 1 GB.
+    $map = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile($file.FullName, [IO.FileMode]::Open, [NullString]::Value, 0, [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+    try {
+        $access = [IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read
+        $bundle = Read-InboxAppManifest -Stream $map.CreateViewStream(0, $file.Length, $access) -Name 'AppxMetadata/AppxBundleManifest.xml'
+        if ($bundle) {
+            $identity = $bundle.SelectSingleNode("/*[local-name()='Bundle']/*[local-name()='Identity']")
+            $inner = $bundle.SelectNodes("/*[local-name()='Bundle']/*[local-name()='Packages']/*[local-name()='Package' and @Type='application' and not(@*[local-name()='IsStub' and .='true'])]") |
+                ForEach-Object {
+                    $architecture = $_.GetAttribute('Architecture')
+                    if (-not $architecture) { $architecture = 'neutral' }
+                    [pscustomobject]@{ Architecture = $architecture; Rank = [array]::IndexOf(@('x64', 'neutral', 'x86'), $architecture)
+                        Offset = [long]$_.GetAttribute('Offset'); Size = [long]$_.GetAttribute('Size') }
+                } | Where-Object Rank -ge 0 | Sort-Object Rank | Select-Object -First 1
+            if (-not $inner) { return }
+            $architecture = $inner.Architecture
+            $manifest = Read-InboxAppManifest -Stream $map.CreateViewStream($inner.Offset, $inner.Size, $access) -Name 'AppxManifest.xml'
+        }
+        else {
+            $manifest = Read-InboxAppManifest -Stream $map.CreateViewStream(0, $file.Length, $access) -Name 'AppxManifest.xml'
+            if ($manifest) {
+                $identity = $manifest.SelectSingleNode("/*[local-name()='Package']/*[local-name()='Identity']")
+                $architecture = $identity.GetAttribute('ProcessorArchitecture')
+                if (-not $architecture) { $architecture = 'neutral' }
+                if ($architecture -notin 'x64', 'neutral', 'x86') { return }
+            }
+        }
+        if (-not $manifest) { throw "Cannot read the package manifest in $($file.Name)." }
+        $license = [IO.Path]::ChangeExtension($file.FullName, '.xml')
+        if (-not (Test-Path -LiteralPath $license -PathType Leaf)) { $license = $null }
+        [pscustomobject]@{
+            Name = $identity.GetAttribute('Name'); Version = [version]$identity.GetAttribute('Version')
+            Architecture = $architecture; Path = $file.FullName; License = $license
+            Framework = $manifest.SelectSingleNode("/*[local-name()='Package']/*[local-name()='Properties']/*[local-name()='Framework']").InnerText -eq 'true'
+            Dependencies = @($manifest.SelectNodes("/*[local-name()='Package']/*[local-name()='Dependencies']/*[local-name()='PackageDependency']") | ForEach-Object {
+                [pscustomobject]@{ Name = $_.GetAttribute('Name'); MinVersion = [version]$_.GetAttribute('MinVersion') }
+            })
+        }
+    }
+    finally { $map.Dispose() }
+}
+
+function Resolve-InboxAppDependency($Package, $Packages, $ImagePath) {
+    $architecture = if ($Package.Architecture -eq 'x86') { 'x86' } else { 'x64' }
+    foreach ($dependency in $Package.Dependencies) {
+        $match = $Packages | Where-Object {
+            $_.Name -eq $dependency.Name -and $_.Architecture -in $architecture, 'neutral' -and $_.Version -ge $dependency.MinVersion
+        } | Sort-Object Version -Descending | Select-Object -First 1
+        if ($match) { $match.Path; continue }
+        # The 22H2 media ships Terminal with an older UI.Xaml than it requires, so accept a suitable copy already in the image.
+        $inImage = Get-ChildItem -Path (Join-Path $ImagePath "Program Files\WindowsApps\$($dependency.Name)_*_$($architecture)__*") -Directory -ErrorAction SilentlyContinue |
+            Where-Object { [version]($_.Name -split '_')[1] -ge $dependency.MinVersion }
+        if (-not $inImage) { throw "Missing dependency $($dependency.Name) $($dependency.MinVersion) or later ($architecture)." }
+    }
+}
+
+function Import-InboxAppsContent($Winver, $Source) {
+    $media = Get-InboxAppsMedia -Winver $Winver
+    $Source = Get-InboxAppsSource -Source $Source
+    # Windows Security carries the Windows build in its version, which identifies the media release.
+    $marker = Get-ChildItem -LiteralPath $Source -Filter 'Microsoft.SecHealthUI_*.x64.appx' -File -ErrorAction Stop | Select-Object -First 1
+    if (-not $marker) { throw 'Cannot identify the Inbox Apps release: the x64 Windows Security package is missing.' }
+    $build = (Get-InboxAppPackage -Path $marker.FullName).Version.Minor
+    if ($build -ne $media.Build) { throw "Inbox Apps media is for build $build and does not match Windows 11 $Winver (build $($media.Build))." }
+    $destination = Join-Path $PSScriptRoot "imports\InboxApps\Windows 11\$($media.Version)"
+    Publish-LpFodRepository -Source $Source -Destination $destination -Exclude '[._]arm(64)?\.'
+    Update-Log -Data "Imported Inbox Apps to $destination" -Class Information
+}
+
+function Get-LpFodRepositoryVersion($Winver) {
+    if ($Winver -eq '23H2') { return '22H2' }
+    if ($Winver -in '25H2', '26H2') {
+        if ($Winver -eq '26H2') {
+            Update-Log -Data '26H2 uses 24H2/25H2 LP/FoD media.' -Class Information
+        }
+        return '24H2'
+    }
+    return $Winver
+}
+
+function Get-LpFodSource($Source, [switch]$LanguagePack) {
+    $folder = Get-Item -LiteralPath $Source -ErrorAction Stop
+    if (-not $folder.PSIsContainer) { throw 'Select a LanguagesAndOptionalFeatures folder or its parent.' }
+    $child = Join-Path $folder.FullName 'LanguagesAndOptionalFeatures'
+    if (Test-Path -LiteralPath $child -PathType Container) { $folder = Get-Item -LiteralPath $child -ErrorAction Stop }
+    if ($LanguagePack) {
+        if (-not @(Get-ChildItem -LiteralPath $folder.FullName -Filter '*Windows-Client-Language-Pack_x64_*.cab' -File -ErrorAction Stop).Count) {
+            throw 'No x64 client language-pack CABs found in the selected folder.'
+        }
+        return $folder.FullName
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $folder.FullName 'FoDMetadata_Client.cab') -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $folder.FullName 'metadata') -PathType Container)) {
+        throw 'Incomplete Languages and Optional Features source: FoDMetadata_Client.cab and the metadata directory are required.'
+    }
+    return $folder.FullName
+}
+
+function Get-LpFodCapabilities($Source) {
+    $Source = Get-LpFodSource -Source $Source
+    $temp = Join-Path ([IO.Path]::GetTempPath()) ('WimWitch-FoD-' + [guid]::NewGuid().ToString('N'))
+    New-Item -Path $temp -ItemType Directory -ErrorAction Stop | Out-Null
+    try {
+        $output = & "$env:SystemRoot\System32\expand.exe" '-R' (Join-Path $Source 'FoDMetadata_Client.cab') '-F:*.mum' $temp 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "Cannot extract FoD manifests: $output" }
+        $capabilities = @(
+            foreach ($file in Get-ChildItem -LiteralPath $temp -Filter '*.mum' -File -ErrorAction Stop) {
+                [xml]$manifest = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 -ErrorAction Stop
+                $assembly = $manifest.SelectSingleNode("/*[local-name()='assembly']")
+                $identity = $assembly.SelectSingleNode("*[local-name()='assemblyIdentity']")
+                foreach ($capability in $manifest.SelectNodes("//*[local-name()='declareCapability']/*[local-name()='capability']/*[local-name()='capabilityIdentity']")) {
+                    $version = $capability.GetAttribute('version')
+                    # CBS stores the low two fields; DISM exposes the complete four-part version.
+                    if (-not $version) { $version = '0.0.0.0' }
+                    elseif ($version -match '^\d+\.\d+$') { $version = '0.0.' + $version }
+                    if ($version -notmatch '^\d+\.\d+\.\d+\.\d+$' -or -not $capability.GetAttribute('name')) {
+                        throw "Invalid capability identity in $($file.Name)."
+                    }
+                    [pscustomobject]@{
+                        Name = (@($capability.GetAttribute('name'), $capability.GetAttribute('publicKeyToken'),
+                            $capability.GetAttribute('processorArchitecture'), $capability.GetAttribute('language'), $version) -join '~')
+                        DisplayName = $assembly.GetAttribute('displayName')
+                        Build = ([version]$identity.GetAttribute('version')).Build
+                        Architecture = $identity.GetAttribute('processorArchitecture')
+                    }
+                }
+            }
+        )
+        if ($capabilities.Count -eq 0) { throw 'No capability declarations found in FoD metadata.' }
+        $capabilities | Sort-Object Name -Unique
+    }
+    finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction Stop }
+}
+
+function Import-LpFodContent($Winver, $Source, $Type, [string[]]$Items) {
+    $Source = Get-LpFodSource -Source $Source -LanguagePack:($Type -eq 'Language Pack')
+    $capabilities = @()
+    if (Test-Path -LiteralPath (Join-Path $Source 'FoDMetadata_Client.cab') -PathType Leaf) {
+        $capabilities = @(Get-LpFodCapabilities -Source $Source)
+    }
+    else {
+        Update-Log -Data 'Standalone LP source has no FoD metadata. Source compatibility cannot be prevalidated; DISM will validate packages during injection.' -Class Warning
+    }
+    if ($capabilities) {
+        $expectedBuild = switch ($Winver) {
+            '21H2' { 22000 }
+            '26H1' { 28000 }
+            default { (Get-LpFodMedia -Winver $Winver).Build }
+        }
+        if (@($capabilities | Where-Object { $_.Build -ne $expectedBuild -or $_.Architecture -ne 'amd64' }).Count) {
+            throw "Source media does not match Windows 11 $Winver x64."
+        }
+    }
+    $version = Get-LpFodRepositoryVersion -Winver $Winver
+    if ($Type -eq 'Language Pack') {
+        if (-not $Items.Count) { throw 'Select at least one language pack.' }
+        foreach ($item in $Items) {
+            if ([IO.Path]::GetFileName($item) -ne $item -or $item -notlike '*Windows-Client-Language-Pack_x64_*.cab') {
+                throw "Invalid x64 language-pack filename: $item"
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $Source $item) -PathType Leaf)) { throw "Missing language pack: $item" }
+        }
+        $destination = Join-Path $PSScriptRoot "imports\Lang\Windows 11\$version\LanguagePacks"
+        New-Item -Path $destination -ItemType Directory -Force -ErrorAction Stop | Out-Null
+        Write-ImportStep "Copying files to $destination"
+        foreach ($item in $Items) {
+            Copy-Item -LiteralPath (Join-Path $Source $item) -Destination $destination -Force -ErrorAction Stop
+        }
+    }
+    elseif ($Type -eq 'Feature On Demand') {
+        $destination = Join-Path $PSScriptRoot "imports\FODs\Windows 11\$version"
+        Publish-LpFodRepository -Source $Source -Destination $destination
+    }
+    else { throw "Unsupported media import type: $Type" }
+    Update-Log -Data "Imported $Type to $destination" -Class Information
+}
+
+# Replaces the repository only after a complete staged copy. Exclude is a regex matched against file names.
+function Publish-LpFodRepository($Source, $Destination, $Exclude) {
+    $files = @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force -ErrorAction Stop | Where-Object { -not $Exclude -or $_.Name -notmatch $Exclude })
+    Assert-LpFodFreeSpace -Path (Split-Path $Destination -Parent) -Bytes (($files | Measure-Object Length -Sum).Sum)
+    $staging = $Destination + '.import-' + [guid]::NewGuid().ToString('N')
+    $previous = $Destination + '.previous-' + [guid]::NewGuid().ToString('N')
+    New-Item -Path $staging -ItemType Directory -Force -ErrorAction Stop | Out-Null
+    try {
+        Write-ImportStep "Copying files to $Destination"
+        Get-ChildItem -LiteralPath $Source -Force -ErrorAction Stop | Where-Object { -not $Exclude -or $_.Name -notmatch $Exclude } |
+            Copy-Item -Destination $staging -Recurse -Force -ErrorAction Stop
+        foreach ($file in $files) {
+            $relative = $file.FullName.Substring($Source.TrimEnd('\').Length + 1)
+            $copy = Get-Item -LiteralPath (Join-Path $staging $relative) -ErrorAction Stop
+            if ($copy.Length -ne $file.Length) { throw "Incomplete repository copy: $relative" }
+        }
+        if (Test-Path -LiteralPath $Destination) { Move-Item -LiteralPath $Destination -Destination $previous -ErrorAction Stop }
+        try { Move-Item -LiteralPath $staging -Destination $Destination -ErrorAction Stop }
+        catch {
+            if (Test-Path -LiteralPath $previous) { Move-Item -LiteralPath $previous -Destination $Destination -ErrorAction Stop }
+            throw
+        }
+        if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction Stop }
+    }
+    finally {
+        if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction Stop }
+    }
+}
+
+function Assert-LpFodFreeSpace($Path, [long]$Bytes) {
+    $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path))
+    $drive = [IO.DriveInfo]::new($root)
+    if ($drive.AvailableFreeSpace -lt ($Bytes + 256MB)) { throw "Insufficient free space on $root. Need $Bytes bytes plus 256 MB reserve." }
+}
+
+function Write-LpFodDownloadProgress([long]$Bytes, [long]$Length) {
+    $percent = [Math]::Min(100, [int](100 * $Bytes / $Length))
+    Write-Progress -Activity 'Downloading Windows 11 media ISO' -Status "$percent%" -PercentComplete $percent
+    if ($WPFImportOtherMediaStatus) {
+        $WPFImportOtherMediaStatus.Text = "Downloading ISO: $percent%"
+        $WPFImportOtherMediaStatus.Dispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Render)
+    }
+}
+
+function Save-LpFodHttpFile($Uri, $Destination, [long]$Length) {
+    Assert-LpFodFreeSpace -Path (Split-Path $Destination -Parent) -Bytes $Length
+    Update-Log -Data 'Downloading ISO through HTTP without BITS. This transfer restarts from the beginning if interrupted.' -Class Warning
+    $client = [System.Net.WebClient]::new()
+    try {
+        $task = $client.DownloadFileTaskAsync([uri]$Uri, $Destination)
+        while (-not $task.IsCompleted) {
+            $bytes = 0L
+            if (Test-Path -LiteralPath $Destination -PathType Leaf) { $bytes = (Get-Item -LiteralPath $Destination -ErrorAction Stop).Length }
+            Write-LpFodDownloadProgress -Bytes $bytes -Length $Length
+            Start-Sleep -Milliseconds 500
+        }
+        $task.GetAwaiter().GetResult() | Out-Null
+    }
+    finally {
+        if ($client.IsBusy) { $client.CancelAsync() }
+        $client.Dispose()
+    }
+}
+
+function Save-LpFodIso($Winver, $Type) {
+    $media = if ($Type -eq 'Inbox Apps') { Get-InboxAppsMedia -Winver $Winver } else { Get-LpFodMedia -Winver $Winver }
+    $cache = Join-Path $PSScriptRoot 'imports\ISO'
+    New-Item -Path $cache -ItemType Directory -Force -ErrorAction Stop | Out-Null
+    $destination = Join-Path $cache $media.FileName
+    $receipt = $destination + '.json'
+    if (Test-Path -LiteralPath $destination -PathType Leaf) {
+        if (-not (Test-Path -LiteralPath $receipt -PathType Leaf)) { throw "ISO cache receipt missing. Use local ISO or move the unverified cache file: $destination" }
+        $saved = Get-Content -LiteralPath $receipt -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ((Get-Item -LiteralPath $destination).Length -ne $media.Length -or $saved.Uri -ne $media.Uri -or $saved.Sha256 -ne $hash -or
+            ($media.Sha256 -and $hash -ne $media.Sha256)) { throw "Cached ISO validation failed: $destination" }
+        Write-ImportStep "Using the ISO already downloaded to $destination"
+        return $destination
+    }
+    $head = Invoke-WebRequest -Uri $media.Uri -Method Head -UseBasicParsing -ErrorAction Stop
+    if ([long]$head.Headers['Content-Length'] -ne $media.Length) { throw 'ISO size differs from the media catalog; download mapping must be reviewed.' }
+    $partial = $destination + '.partial'
+    $existingLength = 0L
+    if (Test-Path -LiteralPath $partial) { $existingLength = (Get-Item -LiteralPath $partial).Length }
+    Assert-LpFodFreeSpace -Path $cache -Bytes ([Math]::Max(0L, $media.Length - $existingLength))
+    $job = $null
+    try {
+    try {
+    Import-Module BitsTransfer -ErrorAction Stop
+    $jobs = @(Get-BitsTransfer -ErrorAction Stop | Where-Object {
+        $_.DisplayName -eq "WIM Witch LPFoD $($media.Version)" -and
+        @($_.FileList | Where-Object { $_.LocalName -eq $partial -and $_.RemoteName -eq $media.Uri }).Count -eq 1
+    })
+    if ($jobs.Count -gt 1) { throw 'Multiple ISO download jobs found. Resolve the duplicate BITS jobs before retrying.' }
+    if ($jobs.Count) {
+        $job = $jobs[0]
+        if ($job.JobState -in 'Suspended', 'Error', 'TransientError') { Resume-BitsTransfer -BitsJob $job -Asynchronous -ErrorAction Stop }
+    }
+    else {
+        $job = Start-BitsTransfer -Source $media.Uri -Destination $partial -DisplayName "WIM Witch LPFoD $($media.Version)" -Asynchronous -RetryInterval 60 -RetryTimeout 300 -ErrorAction Stop
+    }
+    # try {
+        while ($job.JobState -ne 'Transferred') {
+            if ($job.JobState -in 'Error', 'TransientError', 'Cancelled', 'Acknowledged', 'Suspended') { throw "ISO download $($job.JobState): $($job.ErrorDescription). Retry to resume." }
+            # $percent = [Math]::Min(100, [int](100 * $job.BytesTransferred / $media.Length))
+            # Write-Progress -Activity 'Downloading Languages and Optional Features ISO' -Status "$percent%" -PercentComplete $percent
+            # if ($WPFImportOtherMediaStatus) {
+            #     $WPFImportOtherMediaStatus.Text = "Downloading ISO: $percent%"
+            #     $WPFImportOtherMediaStatus.Dispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Render)
+            # }
+            Write-LpFodDownloadProgress -Bytes $job.BytesTransferred -Length $media.Length
+            Start-Sleep -Milliseconds 500
+            $job = Get-BitsTransfer -JobId $job.JobId -ErrorAction Stop
+        }
+        Complete-BitsTransfer -BitsJob $job -ErrorAction Stop
+    }
+    catch {
+        $exception = $_.Exception
+        while ($exception -and $exception.HResult -ne -2147023651) { $exception = $exception.InnerException }
+        if (-not $exception) { throw }
+        Update-Log -Data 'BITS is unavailable in this logon context (0x800704DD). Switching to direct HTTP.' -Class Warning
+        if ($job) { Suspend-BitsTransfer -BitsJob $job -ErrorAction Stop }
+        $partial = $destination + '.http.partial'
+        Save-LpFodHttpFile -Uri $media.Uri -Destination $partial -Length $media.Length
+    }
+        if ((Get-Item -LiteralPath $partial -ErrorAction Stop).Length -ne $media.Length) { throw 'Downloaded ISO is incomplete.' }
+        $hash = (Get-FileHash -LiteralPath $partial -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($media.Sha256 -and $hash -ne $media.Sha256) { throw 'Downloaded ISO publisher hash mismatch.' }
+        if (-not $media.Sha256) { Update-Log -Data 'No published Microsoft SHA256 is supplied; recording a local integrity hash, not publisher authentication.' -Class Warning }
+        @{ Uri = $media.Uri; Sha256 = $hash } | ConvertTo-Json | Set-Content -LiteralPath $receipt -Encoding UTF8 -ErrorAction Stop
+        Move-Item -LiteralPath $partial -Destination $destination -ErrorAction Stop
+        Write-ImportStep "ISO downloaded to $destination"
+        return $destination
+    }
+    finally { Write-Progress -Activity 'Downloading Windows 11 media ISO' -Completed }
+}
+
+# Logs an import step. Only errors also stay on screen; the render call is needed because imports run on the UI thread.
+function Write-ImportStep($Text, $Class = 'Information') {
+    Update-Log -Data $Text -Class $Class
+    if ($Class -ne 'Error') { return }
+    $script:ImportError = $Text
+    if ($WPFImportOtherMediaStatus) {
+        $WPFImportOtherMediaStatus.Text = $Text
+        $WPFImportOtherMediaStatus.Dispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Render)
+    }
+}
+
+# function Invoke-LpFodIso($Path, [scriptblock]$Action) {
+function Invoke-LpFodIso($Path, [scriptblock]$Action, [switch]$KeepMounted, $Type) {
+    if ($KeepMounted -and $script:LpFodImportIso) { throw 'Release the previous ISO import source before selecting another.' }
+    $owned = $false
+    try {
+        $image = Get-DiskImage -ImagePath $Path -ErrorAction Stop
+        if (-not $image.Attached) {
+            Write-ImportStep "Mounting ISO $Path"
+            # A drive letter would trigger AutoPlay and open File Explorer.
+            Mount-DiskImage -ImagePath $Path -Access ReadOnly -NoDriveLetter -ErrorAction Stop | Out-Null
+            $owned = $true
+        }
+        $device = (Get-DiskImage -ImagePath $Path -ErrorAction Stop).DevicePath
+        if (-not $device) { throw 'Cannot locate the mounted ISO.' }
+        $root = $device + '\'
+        if ($owned) { Write-ImportStep 'ISO Mounted' } else { Write-ImportStep 'ISO was already mounted' }
+        $source = if ($Type -eq 'Inbox Apps') { Get-InboxAppsSource -Source $root } else { Get-LpFodSource -Source $root }
+        & $Action $source
+        if ($KeepMounted) {
+            $script:LpFodImportIso = [pscustomobject]@{ Path = $Path; Owned = $owned }
+            $owned = $false
+        }
+    }
+    finally {
+        # if ($owned) { Dismount-DiskImage -ImagePath $Path -ErrorAction Stop | Out-Null }
+        if ($owned) {
+            try { Dismount-DiskImage -ImagePath $Path -ErrorAction Stop | Out-Null }
+            catch {
+                $script:LpFodImportIso = [pscustomobject]@{ Path = $Path; Owned = $true }
+                throw
+            }
+        }
+    }
+}
+
+function Clear-LpFodImportSource {
+    try {
+        if ($script:LpFodImportIso -and $script:LpFodImportIso.Owned) {
+            Write-ImportStep 'Dismounting ISO'
+            Dismount-DiskImage -ImagePath $script:LpFodImportIso.Path -ErrorAction Stop | Out-Null
+        }
+        $script:LpFodImportIso = $null
+    }
+    finally {
+        $WPFImportOtherTBPath.Text = ''
+        $WPFImportOtherLBList.Items.Clear()
+    }
+}
+
+function Select-ImportOtherItems {
+    $WPFImportOtherLBList.Items.Clear()
+    $type = [string]$WPFImportOtherCBType.SelectedItem
+    $source = $WPFImportOtherTBPath.Text
+    if ($type -eq 'Inbox Apps') {
+        if ($WPFImportOtherCBWinOS.SelectedItem -ne 'Windows 11') { throw 'Inbox Apps import supports Windows 11 only.' }
+        $WPFImportOtherTBPath.Text = (Get-InboxAppsSource -Source $source).TrimEnd('\') + '\'
+        $WPFImportOtherLBList.Items.Add('Complete Inbox Apps repository (x64 apps, dependencies and licenses)') | Out-Null
+        return
+    }
+    if ($WPFImportOtherCBWinOS.SelectedItem -eq 'Windows 11' -and $type -ne 'Local Experience Pack') {
+        $source = Get-LpFodSource -Source $source -LanguagePack:($type -eq 'Language Pack')
+        $WPFImportOtherTBPath.Text = $source.TrimEnd('\') + '\'
+        if ($type -eq 'Feature On Demand') {
+            $WPFImportOtherLBList.Items.Add('Complete FoD repository (all packages, satellites and metadata)') | Out-Null
+            return
+        }
+        $items = Get-ChildItem -LiteralPath $source -File -Filter '*Windows-Client-Language-Pack_x64_*.cab' -ErrorAction Stop |
+            Select-Object Name | Out-GridView -Title 'Select Language Packs' -PassThru
+    }
+    elseif ($type -eq 'Feature On Demand') { $items = Get-ChildItem -LiteralPath $source -ErrorAction Stop }
+    else { $items = Get-ChildItem -LiteralPath $source -ErrorAction Stop | Select-Object Name | Out-GridView -Title 'Select Objects' -PassThru }
+    foreach ($item in $items) { $WPFImportOtherLBList.Items.Add($item.Name) | Out-Null }
+}
+
+# FoDs and Inbox Apps are imported whole, so key files show whether a release is present. Language packs are picked individually.
+function Get-ExistingImport([string]$Type = $WPFImportOtherCBType.SelectedItem, [string]$WinOS = $WPFImportOtherCBWinOS.SelectedItem, [string]$Winver = $WPFImportOtherCBWinVer.SelectedItem) {
+    if ($WinOS -ne 'Windows 11' -or $type -notin 'Feature On Demand', 'Inbox Apps' -or
+        $winver -notin '22H2', '23H2', '24H2', '25H2', '26H2') { return }
+    if ($type -eq 'Inbox Apps') {
+        $version = (Get-InboxAppsMedia -Winver $winver).Version
+        $path = Join-Path $PSScriptRoot "imports\InboxApps\Windows 11\$version"
+        $keyFiles = 'Microsoft.SecHealthUI_*.x64.appx'
+    }
+    else {
+        $version = (Get-LpFodMedia -Winver $winver).Version
+        $path = Join-Path $PSScriptRoot "imports\FODs\Windows 11\$version"
+        $keyFiles = 'FoDMetadata_Client.cab', 'metadata\*'
+    }
+    $exists = Test-Path -LiteralPath $path -PathType Container
+    $complete = $exists -and -not @($keyFiles | Where-Object { -not (Test-Path -Path (Join-Path $path $_)) }).Count
+    $shared = if ($version -eq '22H2') { '22H2 and 23H2' } else { '24H2, 25H2 and 26H2' }
+    $status = if ($complete) { "$type files already imported on $((Get-Item -LiteralPath $path).LastWriteTime.ToString('d')). Shared by $shared." }
+        elseif ($exists) { "$type files are incomplete. Import them again." }
+        else { "$type files not imported yet." }
+    [pscustomobject]@{ Complete = $complete; Status = $status }
+}
+
+function Confirm-ImportReplacement {
+    $existing = Get-ExistingImport
+    if (-not $existing -or -not $existing.Complete) { return $true }
+    if ([System.Windows.MessageBox]::Show("$($existing.Status)`n`nReplace them?", 'Already imported', 'YesNo', 'Question') -eq 'Yes') { return $true }
+    Write-ImportStep 'Importation canceled. The existing files were kept.'
+    return $false
+}
+
+function Invoke-ImportOtherContent {
+    $script:ImportError = $null
+    try {
+    if (-not $WPFImportOtherCBWinOS.SelectedItem -or -not $WPFImportOtherCBWinVer.SelectedItem -or
+        -not $WPFImportOtherCBType.SelectedItem -or -not $WPFImportOtherLBList.Items.Count) { throw 'Select an OS, version, type and source content before importing.' }
+    # A pending ISO was already confirmed when it was chosen.
+    if (-not $script:LpFodImportIso -and -not (Confirm-ImportReplacement)) { return }
+    $version = [string]$WPFImportOtherCBWinVer.SelectedItem
+    if ($WPFImportOtherCBWinOS.SelectedItem -eq 'Windows Server' -and $version -eq '2019') { $version = '1809' }
+    $parameters = @{ Winver = $version; WinOS = [string]$WPFImportOtherCBWinOS.SelectedItem; LPSourceFolder = $WPFImportOtherTBPath.Text }
+    Update-Log -Data "Starting importation of the $($WPFImportOtherCBType.SelectedItem) files. This may take a few minutes..." -Class Information
+    switch ([string]$WPFImportOtherCBType.SelectedItem) {
+        'Language Pack' { import-LanguagePacks @parameters }
+        'Feature On Demand' { import-FOD @parameters }
+        'Local Experience Pack' { import-LocalExperiencePack @parameters }
+        'Inbox Apps' { Import-InboxAppsContent -Winver $version -Source $WPFImportOtherTBPath.Text }
+        default { throw 'Select a supported import type.' }
+    }
+    }
+    finally {
+        if ($script:LpFodImportIso) { Clear-LpFodImportSource }
+    }
+    Write-ImportStep 'Importation complete'
+}
+
+function Update-LpFodMediaControls {
+    $supportedType = $WPFImportOtherCBType.SelectedItem -in 'Language Pack', 'Feature On Demand', 'Inbox Apps'
+    $win11 = $WPFImportOtherCBWinOS.SelectedItem -eq 'Windows 11'
+    $mapped = $WPFImportOtherCBWinVer.SelectedItem -in '22H2', '23H2', '24H2', '25H2', '26H2'
+    # $WPFImportOtherBDownload.IsEnabled = $win11 -and $supportedType -and $mapped
+    # $WPFImportOtherBDownloadUse.IsEnabled = $WPFImportOtherBDownload.IsEnabled
+    $WPFImportOtherBDownloadUse.IsEnabled = $win11 -and $supportedType -and $mapped
+    $WPFImportOtherBLocalISO.IsEnabled = $win11 -and $supportedType -and [bool]$WPFImportOtherCBWinVer.SelectedItem
+    $WPFImportOtherMediaStatus.Text = 'ISO downloads: Windows 11 x64 LP, FoD and Inbox Apps only. Other media: use Select.'
+    # if ($win11 -and -not $mapped) { $WPFImportOtherMediaStatus.Text = 'No verified download mapping. Select matching local media; 26H1 is not shared.' }
+    if ($win11 -and -not $mapped) { $WPFImportOtherMediaStatus.Text = 'No verified download mapping. Select matching local media for supported versions.' }
+    if ($WPFImportOtherBDownloadUse.IsEnabled) { $WPFImportOtherMediaStatus.Text = '' }
+    $existing = Get-ExistingImport
+    if ($existing) { $WPFImportOtherMediaStatus.Text = $existing.Status }
+    if (-not $WPFImportOtherCBWinVer.SelectedItem) { $WPFImportOtherMediaStatus.Text = '' }
+    if ($script:ImportError) { $WPFImportOtherMediaStatus.Text = $script:ImportError }
+}
+
+function Invoke-LpFodMediaAction($Action) {
+    # $controls = @($WPFImportOtherBDownload, $WPFImportOtherBDownloadUse, $WPFImportOtherBLocalISO,
+    $controls = @($WPFImportOtherBDownloadUse, $WPFImportOtherBLocalISO,
+        $WPFImportOtherBSelectPath, $WPFImportOtherBImport, $WPFImportOtherCBType, $WPFImportOtherCBWinOS, $WPFImportOtherCBWinVer)
+    foreach ($control in $controls) { $control.IsEnabled = $false }
+    $selectingSource = $false
+    $type = [string]$WPFImportOtherCBType.SelectedItem
+    $script:ImportError = $null
+    if ($Action -ne 'Local') { Write-ImportStep "Attempting to download the $type ISO" }
+    try {
+        if (-not (Confirm-ImportReplacement)) { return }
+        if ($Action -eq 'Local') {
+            $title = if ($type -eq 'Inbox Apps') { 'Select Inbox Apps ISO' } else { 'Select Languages and Optional Features ISO' }
+            $dialog = New-Object System.Windows.Forms.OpenFileDialog -Property @{ Filter = 'ISO files (*.iso)|*.iso'; Title = $title }
+            if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+            $path = $dialog.FileName
+        }
+        else { $path = Save-LpFodIso -Winver ([string]$WPFImportOtherCBWinVer.SelectedItem) -Type $type }
+        if ($Action -ne 'Download') {
+            Clear-LpFodImportSource
+            $selectingSource = $true
+            # Invoke-LpFodIso -Path $path -Action {
+            Invoke-LpFodIso -Path $path -KeepMounted -Type $type -Action {
+                param($source)
+                $WPFImportOtherTBPath.Text = $source + '\'
+                Select-ImportOtherItems
+                # if ($WPFImportOtherLBList.Items.Count -and
+                #     [System.Windows.MessageBox]::Show('Import the selected language packs or complete FoD repository now?', 'WIM Witch', 'YesNo', 'Question') -eq 'Yes') {
+                #     Invoke-ImportOtherContent
+                # }
+            }
+            if (-not $WPFImportOtherLBList.Items.Count) { Clear-LpFodImportSource }
+        }
+    }
+    catch {
+        if ($selectingSource -and -not $script:LpFodImportIso) {
+            $WPFImportOtherTBPath.Text = ''
+            $WPFImportOtherLBList.Items.Clear()
+        }
+        Write-ImportStep "LP/FoD media operation failed: $($_.Exception.Message)" -Class Error
+        [System.Windows.MessageBox]::Show($_.Exception.Message, 'LP/FoD media operation failed', 'OK', 'Error') | Out-Null
+    }
+    finally {
+        # if ($Action -ne 'Download') {
+        #     $WPFImportOtherTBPath.Text = ''
+        #     $WPFImportOtherLBList.Items.Clear()
+        # }
+        foreach ($control in $controls) { $control.IsEnabled = $true }
+        Update-LpFodMediaControls
     }
 }
 
@@ -3692,6 +5198,8 @@ function select-LPFODCriteria($Type){
     $WinOS = get-windowstype
     #$WinVer = get-winvernum
     $WinVer = $WPFSourceWimTBVersionNum.text
+    if (-not (Test-SourceWimSelected)) { return }
+    if ($WinOS -eq 'Windows 11' -and $Type -ne 'LXP') { $WinVer = Get-LpFodRepositoryVersion -Winver $WinVer }
 
     if ($WinOS -eq "Windows 10"){
         if (($Winver -eq "2009") -or ($winver -eq "20H2") -or ($winver -eq "21H1") -or ($winver -eq "21H2") -or ($winver -eq "22H2")) {$winver = "2004"} 
@@ -3726,6 +5234,74 @@ function select-LanguagePacks($winver,$WinOS){
     
     $items = (Get-ChildItem -path $LPSourceFolder | Select-Object -Property Name | Out-GridView -title "Select Language Packs" -PassThru)
     foreach ($item in $items){$WPFCustomLBLangPacks.Items.Add($item.name)}
+    Update-DefaultLanguageList
+    if ($items) { Test-LanguagePackInboxApps -Winver $winver -WinOS $WinOS }
+}
+
+#Function to offer the selected language packs as the image's default language
+function Update-DefaultLanguageList([string]$Selected = $WPFCustomCBDefaultLanguage.SelectedItem){
+    $languages = @($WPFCustomLBLangPacks.Items | ForEach-Object { if ($_ -match 'Language-Pack_x64_([a-z0-9-]+)\.cab$') { $Matches[1] } } | Sort-Object -Unique)
+    $WPFCustomCBDefaultLanguage.Items.Clear()
+    foreach ($language in @('Leave unchanged') + $languages) { $WPFCustomCBDefaultLanguage.Items.Add($language) | Out-Null }
+    if ($Selected -and $Selected -notin $WPFCustomCBDefaultLanguage.Items) {
+        Update-Log -Data "Default language $Selected is no longer in the selected language packs. The default language will be left unchanged." -Class Warning
+        $Selected = ''
+    }
+    $WPFCustomCBDefaultLanguage.SelectedItem = if ($Selected) { $Selected } else { 'Leave unchanged' }
+}
+
+#Function to warn when the Inbox Apps needed by the selected language packs have not been imported
+function Test-LanguagePackInboxApps($Winver,$WinOS){
+    $inboxApps = Get-ExistingImport -Type 'Inbox Apps' -WinOS $WinOS -Winver $Winver
+    if (-not $inboxApps) { return }
+    # Ticked even when the apps are missing, so importing them later is enough. Make It So stops if they never are.
+    if ($WPFCustomCBInboxApps.IsChecked -ne $true) {
+        $WPFCustomCBInboxApps.IsChecked = $true
+        Update-Log -Data "Reinstall Inbox Apps has been selected because language packs were added" -Class Information
+    }
+    if ($inboxApps.Complete) {
+        Update-Log -Data "Language pack check: $($inboxApps.Status)" -Class Information
+        return
+    }
+    Show-MissingInboxApps -Winver $Winver -Status $inboxApps.Status
+}
+
+function Show-MissingInboxApps($Winver,$Status){
+    if (-not $Status) {
+        Show-CustomizationWarning "Inbox Apps are not available for Windows 11 $Winver.`n`nMake It So will stop with an error until you clear Reinstall Inbox Apps on the Customizations tab."
+        return
+    }
+    # Name the choices offered on the import tab, not the shared folder.
+    $choice = if ($Winver -in '22H2', '23H2') { '23H2' } else { '24H2, 25H2 or 26H2' }
+    Show-CustomizationWarning "Language packs need the Inbox Apps so that built-in apps appear in the added languages.`n`n$Status`n`nGo to the Import LP+FOD+IA tab, choose Inbox Apps, Windows 11 and $choice, then import them.`n`nReinstall Inbox Apps is selected on the Customizations tab. Make It So will stop with an error until they are imported or you clear that check box."
+}
+
+#Function to check that the Inbox Apps selected for reinstallation have been imported
+function check-inboxappsexist{
+    if ((get-windowstype) -ne 'Windows 11') { return $true }
+    $winver = get-winvernum
+    $inboxApps = Get-ExistingImport -Type 'Inbox Apps' -WinOS 'Windows 11' -Winver $winver
+    if ($inboxApps.Complete) {
+        Update-Log -Data "Inbox Apps are imported. Continuing..." -Class Information
+        return $true
+    }
+    $reason = if ($inboxApps) { $inboxApps.Status } else { "Inbox Apps are not available for Windows 11 $winver." }
+    Update-Log -Data "Reinstall Inbox Apps is selected, but the files can't be used. $reason" -Class Error
+    Update-Log -Data "Import them on the Import LP+FOD+IA tab, or clear Reinstall Inbox Apps on the Customizations tab, then try again." -Class Error
+    return $false
+}
+
+#Function to check that a source WIM is selected, and prompt for one if not
+function Test-SourceWimSelected{
+    # The version box keeps its placeholder text until a WIM is selected.
+    if ($WPFSourceWimTBVersionNum.text -notin '', 'Version Number') { return $true }
+    Show-CustomizationWarning -Title 'Select a WIM first' -Text "No source WIM is selected, so WIM Witch can't tell which Windows version to use.`n`nSelect a WIM on the Source WIM tab, then try again."
+    return $false
+}
+
+function Show-CustomizationWarning($Text, $Title = 'Inbox Apps needed'){
+    Update-Log -Data ($Text -replace '\s*\n\s*', ' ') -Class Warning
+    [System.Windows.MessageBox]::Show($Text, $Title, 'OK', 'Warning') | Out-Null
 }
 
 #Function to select LXP packs for injection
@@ -3740,6 +5316,16 @@ function select-localexperiencepack($winver,$WinOS){
 #Hey Donna
 #Function to select FODs for injection
 function select-FODs($winver,$WinOS){
+    if ($WinOS -eq 'Windows 11') {
+        try {
+            $version = Get-LpFodRepositoryVersion -Winver $winver
+            $source = Join-Path $PSScriptRoot "imports\FODs\Windows 11\$version"
+            $items = Get-LpFodCapabilities -Source $source | Out-GridView -Title 'Select Features On Demand' -PassThru
+            foreach ($item in $items) { $WPFCustomLBFOD.Items.Add($item.Name) | Out-Null }
+        }
+        catch { Update-Log -Data "Cannot select FoDs: $($_.Exception.Message)" -Class Error }
+        return
+    }
     $Win10_1909_FODs = @("Accessibility.Braille~~~~0.0.1.0",
 "Analog.Holographic.Desktop~~~~0.0.1.0",
 "App.Support.QuickAssist~~~~0.0.1.0",
@@ -5439,6 +7025,7 @@ function apply-LanguagePacks{
 
     $WinOS = get-windowstype
     $Winver = get-winvernum
+    if ($WinOS -eq 'Windows 11') { $Winver = Get-LpFodRepositoryVersion -Winver $Winver }
 
     if (($WinOS -eq "Windows 10") -and (($winver -eq "20H2") -or ($winver -eq "21H1") -or ($winver -eq "2009") -or ($winver -eq "21H2") -or ($winver -eq "22H2"))) {$winver = "2004"}
 
@@ -5474,6 +7061,28 @@ foreach ($item in $items){
 
     }
 Update-Log -Data "Language Pack injections complete" -Class Information
+}
+
+#Function to set the default language, regional formats and keyboard of the mounted WIM
+function apply-defaultlanguage{
+    $language = [string]$WPFCustomCBDefaultLanguage.SelectedItem
+    if (-not $language -or $language -eq 'Leave unchanged') {
+        Update-Log -Data "Default language not selected. Leaving it unchanged..." -Class Information
+        return
+    }
+    if ($demomode -eq $true) {
+        Update-Log -Data "Demo mode active - not setting the default language to $language" -Class Warning
+        return
+    }
+    Update-Log -Data "Setting the default language, regional formats and keyboard to $language" -Class Information
+    try {
+        $dism = Start-Process -FilePath "$env:windir\System32\dism.exe" -ArgumentList @('/English', "/Image:`"$($WPFMISMountTextBox.Text)`"", "/Set-AllIntl:$language") -Wait -PassThru -NoNewWindow -ErrorAction Stop
+        if ($dism.ExitCode -notin 0, 3010) { throw "DISM exit code $($dism.ExitCode)." }
+        Update-Log -Data "Default language set to $language" -Class Information
+    }
+    catch {
+        Update-Log -Data "Failed to set the default language to $language. $($_.Exception.Message)" -Class Error
+    }
 }
 
 #Function to apply selected LXPs to the mounted WIM      
@@ -5518,6 +7127,7 @@ function apply-FODs{
 
     $WinOS = get-windowstype
     $Winver = get-winvernum
+    if ($WinOS -eq 'Windows 11') { $Winver = Get-LpFodRepositoryVersion -Winver $Winver }
 
     if (($WinOS -eq "Windows 10") -and (($winver -eq "20H2") -or ($winver -eq "21H1") -or ($winver -eq "2009") -or ($winver -eq "21H2") -or ($winver -eq "22H2"))) {$winver = "2004"}
 
@@ -5531,7 +7141,20 @@ foreach ($item in $items){
     
     try
     {
+    if ($WinOS -eq 'Windows 11' -and $item -notmatch '^[^~\\]+~[^~]*~[^~]*~[^~]*~\d+\.\d+\.\d+\.\d+$') {
+        throw "FoD '$item' is not a capability identity. Reselect FoDs; old filename-based selections cannot be installed."
+    }
+    if ($WinOS -eq 'Windows 11' -and -not (Test-Path -LiteralPath (Join-Path $FODsource 'FoDMetadata_Client.cab') -PathType Leaf)) {
+        throw "FoD repository is incomplete. Reimport the complete Languages and Optional Features repository."
+    }
+    if ($WinOS -eq 'Windows 11') {
+        $capability = Get-WindowsCapability -Path $mountdir -Name $item -ErrorAction Stop
+        if ($capability.Name -ne $item) { throw "Capability '$item' is not recognized by the mounted image." }
+        Add-WindowsCapability -Path $mountdir -Name $item -Source $FODsource -LimitAccess -ErrorAction Stop | Out-Null
+    }
+    else {
     Add-WindowsCapability -Path $mountdir -Name $item -Source $FODsource -ErrorAction Stop| out-null
+    }
     Update-Log -Data "Injection Successful" -Class Information
     }
     catch
@@ -5545,8 +7168,86 @@ foreach ($item in $items){
 Update-Log -Data "Feature on Demand injections complete" -Class Information
 }
 
+#Function to reinstall the image's inbox apps so they pick up resources for added languages
+function apply-InboxApps([string[]]$AppsToRemove){
+    Update-Log -Data "Reinstalling Inbox Apps..." -Class Information
+
+    if ((get-windowstype) -ne 'Windows 11') {
+        Update-Log -Data "Inbox Apps reinstallation supports Windows 11 only. Skipping..." -Class Warning
+        return
+    }
+    $mountdir = $WPFMISMountTextBox.text
+
+    try {
+        $media = Get-InboxAppsMedia -Winver (get-winvernum)
+        $source = Join-Path $PSScriptRoot "imports\InboxApps\Windows 11\$($media.Version)"
+        if (-not (Test-Path -LiteralPath $source -PathType Container)) { throw "Inbox Apps for Windows 11 $($media.Version) have not been imported. Import them and try again." }
+        $packages = @(Get-ChildItem -LiteralPath $source -File -ErrorAction Stop | Where-Object Extension -in '.msixbundle', '.appxbundle', '.msix', '.appx' |
+            ForEach-Object { Get-InboxAppPackage -Path $_.FullName })
+        $installed = @(Get-AppxProvisionedPackage -Path $mountdir -ErrorAction Stop)
+    }
+    catch {
+        Update-Log -Data "Failed to prepare Inbox Apps" -Class Error
+        Update-Log -Data $_.Exception.Message -Class Error
+        return
+    }
+
+    # App removal runs later, so reinstalling these apps first would be wasted work.
+    $removedNames = @($AppsToRemove -split '\s+' | Where-Object { $_ } | ForEach-Object { ($_ -split '_')[0] })
+    $done = 0; $skipped = 0; $failed = 0
+
+    foreach ($app in $installed) {
+        $name, $version = ($app.PackageName -split '_')[0, 1]
+        if ($name -in $removedNames) {
+            Update-Log -Data "Skipping $name because it is selected for removal" -Class Information
+            $skipped++
+            continue
+        }
+        $available = @($packages | Where-Object { $_.Name -eq $name -and -not $_.Framework })
+        if (-not $available.Count) {
+            Update-Log -Data "Skipping $name because the Inbox Apps media has no app package for it" -Class Warning
+            $skipped++
+            continue
+        }
+        # The same version is still reinstalled, because that is what adds the new language resources.
+        $package = $available | Where-Object Version -eq ([version]$version) | Select-Object -First 1
+        if (-not $package) { $package = $available | Where-Object Version -gt ([version]$version) | Sort-Object Version -Descending | Select-Object -First 1 }
+        if (-not $package) {
+            Update-Log -Data "Skipping $name because the image has a newer version ($version) than the Inbox Apps media" -Class Warning
+            $skipped++
+            continue
+        }
+
+        try {
+            $parameters = @{ Path = $mountdir; PackagePath = $package.Path; Regions = 'all' }
+            if ("$($app.Regions)".Trim(' ;')) { $parameters.Regions = "$($app.Regions)".Trim(' ;') }
+            $dependencies = @(Resolve-InboxAppDependency -Package $package -Packages $packages -ImagePath $mountdir)
+            if ($dependencies.Count) { $parameters.DependencyPackagePath = $dependencies }
+            if ($package.License) { $parameters.LicensePath = $package.License } else { $parameters.SkipLicense = $true }
+            if ($demomode -eq $true) {
+                Update-Log -Data "Demo mode active - not reinstalling $name $($package.Version)" -Class Warning
+                $skipped++
+                continue
+            }
+            Update-Log -Data "Reinstalling $name $($package.Version)" -Class Information
+            Add-AppxProvisionedPackage @parameters -ErrorAction Stop | Out-Null
+            $done++
+        }
+        catch {
+            Update-Log -Data "Failed to reinstall $name" -Class Error
+            Update-Log -Data $_.Exception.Message -Class Error
+            $failed++
+        }
+    }
+    Update-Log -Data "Inbox Apps complete: $done reinstalled, $skipped skipped, $failed failed" -Class Information
+}
+
 #Function to import the selected LP's in to the Imports folder
 Function import-LanguagePacks($Winver,$LPSourceFolder,$WinOS){
+    if ($WinOS -eq 'Windows 11') {
+        Import-LpFodContent -Winver $Winver -Source $LPSourceFolder -Type 'Language Pack' -Items @($WPFImportOtherLBList.Items)
+        return
+    }
 update-log -Data "Importing Language Packs..." -Class Information
 
 #Note To Donna - Make a step that checks if $winver -eq 1903, and if so, set $winver to 1909
@@ -5609,6 +7310,10 @@ Update-log -Data "Importation complete" -Class Information
 
 #Function to import the contents of the selected FODs into the imports forlder
 Function import-FOD($Winver,$LPSourceFolder,$WinOS){
+    if ($WinOS -eq 'Windows 11') {
+        Import-LpFodContent -Winver $Winver -Source $LPSourceFolder -Type 'Feature On Demand'
+        return
+    }
 
 if ($winver -eq "1903"){
     update-log -Data "Changing version variable because 1903 and 1909 use the same packages" -Class Information
@@ -5673,8 +7378,10 @@ function select-importotherpath{
     $browser = New-Object System.Windows.Forms.FolderBrowserDialog
     $browser.Description = "Source folder"
     $null = $browser.ShowDialog()
+    if (-not $browser.SelectedPath) { return $false }
     $ImportPath = $browser.SelectedPath + '\'
     $WPFImportOtherTBPath.text = $ImportPath
+    return $true
 
     }
 
@@ -5940,17 +7647,20 @@ function invoke-UpdateTabOptions {
 
         }
 
-    if ($WPFUSCBSelectCatalogSource.SelectedItem -eq "OSDSUS") {
-        $WPFUpdateOSDBUpdateButton.IsEnabled = $true
+    # if ($WPFUSCBSelectCatalogSource.SelectedItem -eq "OSDSUS") {
+    if ($WPFUSCBSelectCatalogSource.SelectedItem -eq "Patch Paladin") {
+        # Disabled until it supports Patch Paladin. It still installs the old OSDUpdate and OSDSUS modules.
+        $WPFUpdateOSDBUpdateButton.IsEnabled = $false
         $WPFUpdatesDownloadNewButton.IsEnabled = $true
         $WPFUpdatesW10Main.IsEnabled = $true
         $WPFUpdatesS2019.IsEnabled = $true
         $WPFUpdatesS2016.IsEnabled = $true 
+        $WPFUpdatesW11_21H2.IsEnabled = $false
 
-        $WPFMISCBCheckForUpdates.IsEnabled = $false
-        $WPFMISCBCheckForUpdates.IsChecked = $false
-        update-log -data "OSDSUS selected as update catalog" -class Information
-        invoke-OSDCheck
+        $WPFMISCBCheckForUpdates.IsEnabled = $true
+        # update-log -data "OSDSUS selected as update catalog" -class Information
+        update-log -data "Patch Paladin selected as update catalog" -class Information
+        # invoke-OSDCheck
 
         }
 
@@ -5960,6 +7670,7 @@ function invoke-UpdateTabOptions {
         $WPFUpdatesW10Main.IsEnabled = $true
         $WPFUpdatesS2019.IsEnabled = $true
         $WPFUpdatesS2016.IsEnabled = $true         
+        $WPFUpdatesW11_21H2.IsEnabled = ($WPFUpdatesW11Main.IsChecked -eq $true)
         $WPFMISCBCheckForUpdates.IsEnabled = $true
 #        $MEMCMsiteinfo = Get-ItemProperty -Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\SMS\Identification"
         
@@ -6326,6 +8037,7 @@ function set-imageproperties($PackageID){
         if ($WPFCustomCBLangPacks.IsChecked -eq $true){$string = $string + "Language Packs, "}
         if ($WPFCustomCBLEP.IsChecked -eq $true){$string = $string + "Local Experience Packs, "}
         if ($WPFCustomCBFOD.IsChecked -eq $true){$string = $string + "Features on Demand, "}
+        if ($WPFCustomCBInboxApps.IsChecked -eq $true){$string = $string + "Inbox Apps, "}
         if ($WPFMISDotNetCheckBox.IsChecked -eq $true){$string = $string + ".Net 3.5, "}
         if ($WPFMISOneDriveCheckBox.IsChecked -eq $true){$string = $string + "OneDrive Consumer, "}
         if ($WPFAppxCheckBox.IsChecked -eq $true){$string = $string + "APPX Removal, "}
@@ -6927,6 +8639,11 @@ function get-winvernum{
     If ($WPFSourceWimVerTextBox.text -like "10.0.19043.*") { $buildnum = "21H1" }
     If ($WPFSourceWimVerTextBox.text -like "10.0.19044.*") { $buildnum = "21H2" }
     If ($WPFSourceWimVerTextBox.text -like "10.0.22621.*") { $buildnum = "22H2" }
+    If ($WPFSourceWimVerTextBox.text -like "10.0.22631.*") { $buildnum = "23H2" }
+    If ($WPFSourceWimVerTextBox.text -like "10.0.26100.*") { $buildnum = "24H2" }
+    If ($WPFSourceWimVerTextBox.text -like "10.0.26200.*") { $buildnum = "25H2" }
+    If ($WPFSourceWimVerTextBox.text -like "10.0.28000.*") { $buildnum = "26H1" }
+    If ($WPFSourceWimVerTextBox.text -like "10.0.26300.*") { $buildnum = "26H2" }
  
     If ($WPFSourceWimVerTextBox.text -like "10.0.19041.*") { 
             $IsMountPoint = $False
@@ -7343,25 +9060,6 @@ function invoke-2XXXprereq{
     return 0
     }
 
-#Function to display text notification to end user
-function invoke-textnotification{
-    update-log -data "*********************************" -class Warning
-    update-log -data "Notice to users - WIM Witch has gone End Of Life" -class Warning
-    update-log -data " " -class warning
-    update-log -data "Development and maintenance of WIM Witch" -Class warning
-    update-log -data "has been stopped by the owner." -Class warning
-    update-log -data "She should continue to function until the next" -Class warning
-    update-log -data "versions of Win10/11 are released." -Class warning
-    update-log -data " " -Class warning
-    update-log -data "Thank you for using this tool. " -Class warning
-    update-log -data "I appreciate you!" -Class warning
-    update-log -data " " -Class warning
-    update-log -data "-Donna Ryan, Mistress of WIM Witch" -Class warning
-    update-log -data "January 2023" -Class warning
-    update-log -data "*********************************" -class warning
-
-}
-
 #Function to display Windows 10 v2XXX selection pop up
 function invoke-19041select{
 $inputXML = @"
@@ -7503,17 +9201,6 @@ Check-WIMWitchVer #Checks installed version of WIM Witch and updates if selected
 # Set default values for certain variables
 #===========================================================================
 
-#Set the value of the JSON field in Make It So tab
-$WPFMISJSONTextBox.Text = "False"
-
-#Set the value of the Driver field in the Make It So tab
-$WPFMISDriverTextBox.Text = "False"
-
-#Set the value of the Updates field in the Make It So tab
-$WPFMISUpdatesTextBox.Text = "False"
-
-$WPFMISAppxTextBox.Text = "False"
-
 $global:Win10VerDet = ""
 
 #===========================================================================
@@ -7522,14 +9209,19 @@ $global:Win10VerDet = ""
 
 #Set the combo box values of the other import tab
 
-$ObjectTypes = @("Language Pack","Local Experience Pack","Feature On Demand")
+$ObjectTypes = @("Language Pack","Local Experience Pack","Feature On Demand","Inbox Apps")
 $WinOS = @("Windows Server","Windows 10","Windows 11")
 $WinSrvVer = @("2019","21H2")
-$Win10Ver = @("1809","2004")
-$Win11Ver = @("21H2","22H2")
+$Win10Ver = @("1809")
+# $Win11Ver = @("21H2","22H2")
+# $Win11Ver = @("21H2","22H2","23H2","24H2","25H2","26H1","26H2")
+# $Win11Ver = @("23H2","24H2","25H2","26H1","26H2")
+$Win11Ver = @("23H2","24H2","25H2","26H2")
 
 Foreach ($ObjectType in $ObjectTypes){$WPFImportOtherCBType.Items.Add($ObjectType) | out-null}
 Foreach ($WinOS in $WinOS){$WPFImportOtherCBWinOS.Items.Add($WinOS) | out-null}  
+
+Update-DefaultLanguageList
 
 #Run Script Timing combox box
 $RunScriptActions = @("After image mount","Before image dismount","On build completion")
@@ -7547,7 +9239,8 @@ $WPFCMCBImageType.SelectedIndex = 0
 enable-ConfigMgrOptions 
 
 #Software Update Catalog Source combo box
-$UpdateSourceCombos = @("None","OSDSUS","ConfigMgr")
+# $UpdateSourceCombos = @("None","OSDSUS","ConfigMgr")
+$UpdateSourceCombos = @("None","Patch Paladin","ConfigMgr")
 foreach ($UpdateSourceCombo in $UpdateSourceCombos){$WPFUSCBSelectCatalogSource.Items.Add($UpdateSourceCombo)| out-null}
 $WPFUSCBSelectCatalogSource.SelectedIndex = 0
 invoke-UpdateTabOptions
@@ -7566,10 +9259,14 @@ if((detect-configmgr) -eq 0){
 #Set OSDSUS to Patch Catalog if CM isn't integratedg
 
 if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 0){
-    update-log -Data "Setting OSDSUS as the Update Catalog" -Class Information
+    # update-log -Data "Setting OSDSUS as the Update Catalog" -Class Information
+    update-log -Data "Setting Patch Paladin as the Update Catalog" -Class Information
     $WPFUSCBSelectCatalogSource.SelectedIndex = 1
     invoke-UpdateTabOptions
     }
+
+#Load Patch Paladin. Needed for downloads, and for Windows 11 cumulative updates whichever catalog is selected
+Import-PatchPaladin -Class Warning | Out-Null
 
 #Function download-patches($build,$OS)
 
@@ -7583,7 +9280,7 @@ if ($DownloadUpdates -eq $true) {
    
     if ($Server2016 -eq $true){
         if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-            check-superceded -action delete -OS "Windows Server" -Build 1607
+            # check-superceded -action delete -OS "Windows Server" -Build 1607
             download-patches -OS "Windows Server" -build 1607}
 
 
@@ -7594,7 +9291,7 @@ if ($DownloadUpdates -eq $true) {
 
     if ($Server2019 -eq $true){
         if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-            check-superceded -action delete -OS "Windows Server" -Build 1809
+            # check-superceded -action delete -OS "Windows Server" -Build 1809
             download-patches -OS "Windows Server" -build 1809}
 
         if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 2){
@@ -7604,7 +9301,7 @@ if ($DownloadUpdates -eq $true) {
 
     if ($Server2022 -eq $true){
         if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-            check-superceded -action delete -OS "Windows Server" -Build 21H2
+            # check-superceded -action delete -OS "Windows Server" -Build 21H2
             download-patches -OS "Windows Server" -build 21H2}
 
 
@@ -7615,101 +9312,29 @@ if ($DownloadUpdates -eq $true) {
 
         
     if ($Win10Version -ne "none"){
-        if (($Win10Version -eq "1709")){# -or ($Win10Version -eq "all")){
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-                check-superceded -action delete -OS "Windows 10" -Build 1709
-                download-patches -OS "Windows 10" -build 1709}
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 2){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver 1709
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -Ver 1709}
-        }
-
-        if (($Win10Version -eq "1803")){# -or ($Win10Version -eq "all")){
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-                check-superceded -action delete -OS "Windows 10" -Build 1803
-                download-patches -OS "Windows 10" -build 1803}
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 2){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver 1803
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -Ver 1803}
-        }
-
         if (($Win10Version -eq "1809") -or ($Win10Version -eq "all")){
             if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-                check-superceded -action delete -OS "Windows 10" -Build 1809
+                # check-superceded -action delete -OS "Windows 10" -Build 1809
                 download-patches -OS "Windows 10" -build 1809}
             if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 2){
                 invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver 1809
                 invoke-MEMCMUpdatecatalog -prod "Windows 10" -Ver 1809}
         }
+    }
 
-
-        if (($Win10Version -eq "1903")){# -or ($Win10Version -eq "all")){
+    if ($Win11Version -ne "none"){
+        # "all" matches the versions offered on the Update Catalog tab
+        $Win11Builds = if ($Win11Version -eq "all") { "24H2","25H2","26H2" } else { $Win11Version }
+        foreach ($Win11Build in $Win11Builds){
             if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-                check-superceded -action delete -OS "Windows 10" -Build 1903
-                download-patches -OS "Windows 10" -build 1903}
+                download-patches -OS "Windows 11" -build $Win11Build}
             if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 2){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver 1903
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -Ver 1903}
+                invoke-MEMCMUpdateSupersedence -prod "Windows 11" -Ver $Win11Build
+                invoke-MEMCMUpdatecatalog -prod "Windows 11" -Ver $Win11Build}
         }
+    }
 
-
-        if (($Win10Version -eq "1909") -or ($Win10Version -eq "all")){
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-                check-superceded -action delete -OS "Windows 10" -Build 1909
-                download-patches -OS "Windows 10" -build 1909}
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 2){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver 1909
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -Ver 1909}
-        }
-
-        if (($Win10Version -eq "2004") -or ($Win10Version -eq "all")){
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-                check-superceded -action delete -OS "Windows 10" -Build 2004
-                download-patches -OS "Windows 10" -build 2004}
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 2){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver 2004
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -Ver 2004}
-        }
-
-        if (($Win10Version -eq "20H2") -or ($Win10Version -eq "all")){
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-                check-superceded -action delete -OS "Windows 10" -Build 2009
-                download-patches -OS "Windows 10" -build 2009}
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 2){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver 2009
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -Ver 2009}
-        }
-
-        if (($Win10Version -eq "21H1") -or ($Win10Version -eq "all")){
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-                check-superceded -action delete -OS "Windows 10" -Build 21H1
-                download-patches -OS "Windows 10" -build 21H1}
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 2){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver 21H1
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -Ver 21H1}
-        }
-
-        if (($Win10Version -eq "21H2") -or ($Win10Version -eq "all")){
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-                check-superceded -action delete -OS "Windows 10" -Build 21H2
-                download-patches -OS "Windows 10" -build 21H2}
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 2){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 10" -Ver 21H2
-                invoke-MEMCMUpdatecatalog -prod "Windows 10" -Ver 21H2}
-        }
-
-        if ($Win11Version -eq "21H2"){
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 1){
-                check-superceded -action delete -OS "Windows 11" -Build 21H2
-                download-patches -OS "Windows 11" -build 21H2}
-            if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 2){
-                invoke-MEMCMUpdateSupersedence -prod "Windows 11" -Ver 21H2
-                invoke-MEMCMUpdatecatalog -prod "Windows 11" -Ver 21H2}
-        }
-
-
-        download-onedrive
-     }
+    if (($Win10Version -ne "none") -or ($Win11Version -ne "none")){ download-onedrive -Include32Bit:($Win10Version -eq "1809") }
   }
 
 #===========================================================================
@@ -7748,7 +9373,11 @@ $WPFUpdateOSDBUpdateButton.Add_Click( {
 $WPFUpdatesDownloadNewButton.Add_Click( { update-patchsource })
 
 #Select Appx packages to remove
-$WPFAppxButton.Add_Click( { $global:SelectedAppx = Select-Appx })
+$WPFAppxButton.Add_Click( {
+    $selection = Select-Appx
+    if ($selection) { $global:SelectedAppx = $selection }
+    elseif ($global:SelectedAppx) { Update-Log -Data "Keeping the apps selected earlier" -Class Information }
+})
 
 #Select Autopilot path to save button
 $WPFJSONButtonSavePath.Add_Click( { SelectNewJSONDir })
@@ -7772,6 +9401,7 @@ $WPFImportImportButton.Add_click( {import-iso})
 $WPFImportOtherCBWinOS.add_SelectionChanged({update-importverCB})
 
 #Button to select the import path in the other components
+<#
 $WPFImportOtherBSelectPath.add_click({select-importotherpath
        
         if ($WPFImportOtherCBType.SelectedItem -ne "Feature On Demand"){
@@ -7815,6 +9445,43 @@ $WPFImportOtherBImport.add_click({
      if ($WPFImportOtherCBType.SelectedItem -eq "Language Pack"){import-LanguagePacks -Winver $WinVerConversion -WinOS $WPFImportOtherCBWinOS.SelectedItem -LPSourceFolder $WPFImportOtherTBPath.text}
      if ($WPFImportOtherCBType.SelectedItem -eq "Local Experience Pack"){import-LocalExperiencePack -Winver $WinVerConversion -WinOS $WPFImportOtherCBWinOS.SelectedItem -LPSourceFolder $WPFImportOtherTBPath.text}
      if ($WPFImportOtherCBType.SelectedItem -eq "Feature On Demand"){import-FOD -Winver $WinVerConversion -WinOS $WPFImportOtherCBWinOS.SelectedItem -LPSourceFolder $WPFImportOtherTBPath.text}})
+#>
+$WPFImportOtherBSelectPath.add_click({
+    try {
+        if (-not $WPFImportOtherCBType.SelectedItem -or -not $WPFImportOtherCBWinOS.SelectedItem -or -not $WPFImportOtherCBWinVer.SelectedItem) {
+            throw 'Select an object type, Windows OS and version first.'
+        }
+        Clear-LpFodImportSource
+        $script:ImportError = $null
+        if (select-importotherpath) { Select-ImportOtherItems }
+        Update-LpFodMediaControls
+    }
+    catch {
+        $WPFImportOtherTBPath.Text = ''
+        $WPFImportOtherLBList.Items.Clear()
+        Write-ImportStep "Cannot select import source: $($_.Exception.Message)" -Class Error
+    }
+})
+$WPFImportOtherBImport.add_click({
+    try {
+        Invoke-ImportOtherContent
+        Update-LpFodMediaControls
+    }
+    catch { Write-ImportStep "Importation failed: $($_.Exception.Message)" -Class Error }
+})
+# $WPFImportOtherBDownload.add_click({ Invoke-LpFodMediaAction -Action 'Download' })
+$WPFImportOtherBDownloadUse.add_click({ Invoke-LpFodMediaAction -Action 'DownloadUse' })
+$WPFImportOtherBLocalISO.add_click({ Invoke-LpFodMediaAction -Action 'Local' })
+foreach ($combo in @($WPFImportOtherCBType, $WPFImportOtherCBWinOS, $WPFImportOtherCBWinVer)) {
+    $combo.add_SelectionChanged({
+        # $WPFImportOtherLBList.Items.Clear()
+        # $WPFImportOtherTBPath.Text = ''
+        try { Clear-LpFodImportSource }
+        catch { Update-Log -Data "Cannot release LP/FoD source: $($_.Exception.Message)" -Class Error }
+        $script:ImportError = $null
+        Update-LpFodMediaControls
+    })
+}
      
 #Button Select LP's for importation
 $WPFCustomBLangPacksSelect.add_click({select-LPFODCriteria -type "LP"})
@@ -7871,6 +9538,7 @@ $WPFCustomBLangPacksRemove.Add_Click({
 
     while($WPFCustomLBLangPacks.SelectedItems) {
         $WPFCustomLBLangPacks.Items.Remove($WPFCustomLBLangPacks.SelectedItems[0])}
+    Update-DefaultLanguageList
 })
 
 #Button to remove items from LXP List Box
@@ -7933,11 +9601,9 @@ $WPFImportBDJ.Add_Click({
 $WPFJSONEnableCheckBox.Add_Click( {
         If ($WPFJSONEnableCheckBox.IsChecked -eq $true) {
             $WPFJSONButton.IsEnabled = $True
-            $WPFMISJSONTextBox.Text = "True"
         }
         else {
             $WPFJSONButton.IsEnabled = $False
-            $WPFMISJSONTextBox.Text = "False"
         }
     })
  
@@ -7949,7 +9615,6 @@ $WPFDriverCheckBox.Add_Click( {
             $WPFDriverDir3Button.IsEnabled = $True
             $WPFDriverDir4Button.IsEnabled = $True
             $WPFDriverDir5Button.IsEnabled = $True
-            $WPFMISDriverTextBox.Text = "True"
         }
         else {
             $WPFDriverDir1Button.IsEnabled = $False
@@ -7957,17 +9622,6 @@ $WPFDriverCheckBox.Add_Click( {
             $WPFDriverDir3Button.IsEnabled = $False
             $WPFDriverDir4Button.IsEnabled = $False
             $WPFDriverDir5Button.IsEnabled = $False
-            $WPFMISDriverTextBox.Text = "False"
-        }
-    })
-
-#Enable Updates Selection
-$WPFUpdatesEnableCheckBox.Add_Click( {
-        If ($WPFUpdatesEnableCheckBox.IsChecked -eq $true) {
-             $WPFMISUpdatesTextBox.Text = "True"
-        }
-        else {
-            $WPFMISUpdatesTextBox.Text = "False"
         }
     })
 
@@ -7975,7 +9629,6 @@ $WPFUpdatesEnableCheckBox.Add_Click( {
 $WPFAppxCheckBox.Add_Click( {
         If ($WPFAppxCheckBox.IsChecked -eq $true) {
             $WPFAppxButton.IsEnabled = $True
-            $WPFMISAppxTextBox.Text = "True"
         }
         else {
             $WPFAppxButton.IsEnabled = $False
@@ -8007,40 +9660,33 @@ $WPFImportDotNetCheckBox.Add_Click( {
 #Enable Win10 version selection
 $WPFUpdatesW10Main.Add_Click( {
         If ($WPFUpdatesW10Main.IsChecked -eq $true) {
-            #$WPFUpdatesW10_1909.IsEnabled = $True
-            $WPFUpdatesW10_1903.IsEnabled = $True
             $WPFUpdatesW10_1809.IsEnabled = $True
-            $WPFUpdatesW10_1803.IsEnabled = $True
-            $WPFUpdatesW10_1709.IsEnabled = $True
-            $WPFUpdatesW10_2004.IsEnabled = $True
-            $WPFUpdatesW10_20H2.IsEnabled = $True
-            $WPFUpdatesW10_21H1.IsEnabled = $True
-            $WPFUpdatesW10_21H2.IsEnabled = $True
-            $WPFUpdatesW10_22H2.IsEnabled = $True
         }
         else {
-            #$WPFUpdatesW10_1909.IsEnabled = $False
-            $WPFUpdatesW10_1903.IsEnabled = $False
             $WPFUpdatesW10_1809.IsEnabled = $False
-            $WPFUpdatesW10_1803.IsEnabled = $False
-            $WPFUpdatesW10_1709.IsEnabled = $False
-            $WPFUpdatesW10_2004.IsEnabled = $False
-            $WPFUpdatesW10_20H2.IsEnabled = $False
-            $WPFUpdatesW10_21H1.IsEnabled = $False
-            $WPFUpdatesW10_21H2.IsEnabled = $False
-            $WPFUpdatesW10_22H2.IsEnabled = $False           
         }
     })
 
 #Enable Win11 version selection
 $WPFUpdatesW11Main.Add_Click( {
         If ($WPFUpdatesW11Main.IsChecked -eq $true) {
-            $WPFUpdatesW11_21H2.IsEnabled = $True
+            # $WPFUpdatesW11_21H2.IsEnabled = $True
+            $WPFUpdatesW11_21H2.IsEnabled = ($WPFUSCBSelectCatalogSource.SelectedItem -eq "ConfigMgr")
             $WPFUpdatesW11_22H2.IsEnabled = $True
+            $WPFUpdatesW11_23H2.IsEnabled = $True
+            $WPFUpdatesW11_24H2.IsEnabled = $True
+            $WPFUpdatesW11_25H2.IsEnabled = $True
+            # $WPFUpdatesW11_26H1.IsEnabled = $True
+            $WPFUpdatesW11_26H2.IsEnabled = $True
         }
         else {
             $WPFUpdatesW11_21H2.IsEnabled = $False
             $WPFUpdatesW11_22H2.IsEnabled = $False
+            $WPFUpdatesW11_23H2.IsEnabled = $False
+            $WPFUpdatesW11_24H2.IsEnabled = $False
+            $WPFUpdatesW11_25H2.IsEnabled = $False
+            # $WPFUpdatesW11_26H1.IsEnabled = $False
+            $WPFUpdatesW11_26H2.IsEnabled = $False
            
         }
     })
@@ -8236,6 +9882,7 @@ $WPFUpdatesEnableCheckBox.Add_Click({
 if (($auto -eq $true) -and ($autofile -ne "")) { 
     run-configfile -filename $autofile
     display-closingtext
+    if ($script:FailedConfigs -or $script:ProblemConfigs) { exit 1 }
     exit 0
 }
 
@@ -8250,7 +9897,10 @@ if (($auto -eq $true) -and ($autopath -ne "")) {
         run-configfile -filename $fullpath
     }
     Update-Log -Data "Work complete" -Class Information
+    foreach ($failed in $script:FailedConfigs) { Update-Log -Data "Not built: $failed" -Class Error }
+    foreach ($problem in $script:ProblemConfigs) { Update-Log -Data "Image check did not pass: $problem" -Class Error }
     display-closingtext
+    if ($script:FailedConfigs -or $script:ProblemConfigs) { exit 1 }
     exit 0
 }
 
@@ -8261,10 +9911,15 @@ if (($CM -eq "Edit") -and ($autofile -ne "")){
 }
 
 #Closing action for the WPF form
+$Form.add_Closing({
+    param($sender, $eventArgs)
+    try { Clear-LpFodImportSource }
+    catch {
+        $eventArgs.Cancel = $true
+        Update-Log -Data "Cannot close while the LP/FoD ISO remains mounted: $($_.Exception.Message)" -Class Error
+    }
+})
 Register-ObjectEvent -InputObject $form -EventName Closed -Action ( { display-closingtext }) | Out-Null
-
-#display text information to the user
-invoke-textnotification
 
 if ($HiHungryImDad -eq $true){
     $string = invoke-dadjoke
