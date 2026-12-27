@@ -30,6 +30,7 @@ Manager.
 2. Open Windows PowerShell as administrator and run:
 
    ```powershell
+   Install-Module PatchPaladin
    Set-ExecutionPolicy -Scope Process RemoteSigned
    Unblock-File C:\WIMWitch\WIMWitch.ps1
    C:\WIMWitch\WIMWitch.ps1

@@ -1,10 +1,15 @@
 # Patch Paladin
 
-Patch Paladin is the PowerShell module WIM Witch uses to find and download updates from
+[Patch Paladin](https://github.com/thenotoriousdrr/PatchPaladin) is the PowerShell module WIM Witch uses to find and download updates from
 the Microsoft Update Catalog. It replaces OSDSUS and OSDUpdate.
 
-**It has not been published yet.** Until it is, update downloads work only with
-Configuration Manager, or with a copy of the module in `C:\PatchPaladin`.
+Install it from the PowerShell Gallery, in Windows PowerShell running as administrator:
+
+```powershell
+Install-Module PatchPaladin
+```
+
+Restart WIM Witch afterwards. The **Update Catalog** tab shows the installed version.
 
 When WIM Witch starts, it uses the first of these that it finds:
 
