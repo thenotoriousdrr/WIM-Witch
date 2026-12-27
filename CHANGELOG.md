@@ -29,7 +29,8 @@ Not released yet.
 - Added 23H2, 24H2, 25H2 and 26H2 to -Win11Version. "all" downloads 24H2, 25H2 and 26H2
 - Bug fix for -Win11Version only working with -Win10Version, and downloading nothing for "all" and 22H2
 - Removed the unused status boxes from the Make It So tab
-- The Update Catalog tab shows the installed version of Patch Paladin, and no longer shows OSDUpdate or OSDSUS
+- The Update Catalog tab shows the installed and current versions of Patch Paladin, and Install / Update installs or updates it. OSDUpdate and OSDSUS are no longer used
+- -UpdatePoShModules now installs or updates Patch Paladin. It is still used with -DownloadUpdates
 
 ## 3.4.7
 

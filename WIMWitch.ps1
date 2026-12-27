@@ -27,7 +27,7 @@
 .RELEASENOTES
 
 Patch Paladin integration: loaded at startup from the installed module, or from C:\PatchPaladin.
-The Update Catalog dropdown uses Patch Paladin; the legacy Install / Update button is disabled.
+The Update Catalog dropdown uses Patch Paladin, and Install / Update installs it from the PowerShell Gallery.
 Windows 11 24H2, 25H2 and 26H2 update downloads added (x64 only).
 LCU downloads now publish verified KB JSON metadata and retain every Catalog checkpoint MSU.
 LCU servicing validates the saved set and targets only its identified target MSU.
@@ -71,7 +71,8 @@ Bug fix for the ISO staying mounted when importing .Net binaries fails
 Added 23H2, 24H2, 25H2 and 26H2 to -Win11Version. "all" downloads 24H2, 25H2 and 26H2
 Bug fix for -Win11Version only working with -Win10Version, and downloading nothing for "all" and 22H2
 Removed the unused status boxes from the Make It So tab
-The Update Catalog tab shows the installed version of Patch Paladin, and no longer shows OSDUpdate or OSDSUS
+The Update Catalog tab shows the installed and current versions of Patch Paladin, and Install / Update installs or updates it. OSDUpdate and OSDSUS are no longer used
+-UpdatePoShModules now installs or updates Patch Paladin. It is still used with -DownloadUpdates
 
 -version 3.4.7
 Deprecated all EOL Windows 10 versions (20H2, 21H1, 21H2, 22H2, 2004, 1909, 1903, 1803, 1709)
@@ -1719,212 +1720,6 @@ Function DriverInjection($Folder) {
     }
 }
 
-#Function to retrieve OSDUpdate Version 
-Function Get-OSDBInstallation {
-    update-log -Data "Getting OSD Installation information" -Class Information
-    try {
-        Import-Module -name OSDUpdate -ErrorAction Stop
-    }
-    catch {
-        $WPFUpdatesOSDBVersion.Text = "Not Installed"
-        Update-Log -Data "OSD Update is not installed" -Class Warning
-        Return
-    }
-    try {
-        $OSDBVersion = get-module -name OSDUpdate -ErrorAction Stop
-        $WPFUpdatesOSDBVersion.Text = $OSDBVersion.Version
-        $text = $osdbversion.version
-        Update-Log -data "Installed version of OSD Update is $text" -Class Information
-        Return
-    }
-    catch {
-        Update-Log -Data "Whatever you were hoping for, you didn’t get :)" -Class Error
-        Return
-    }
-}
-
-#Function to retrieve OSDSUS Version 
-Function Get-OSDSUSInstallation {
-    update-log -Data "Getting OSDSUS Installation information" -Class Information
-    try {
-        Import-Module -name OSDSUS -ErrorAction Stop
-    }
-    catch {
-        $WPFUpdatesOSDSUSVersion.Text = "Not Installed"
-        Update-Log -Data "OSDSUS is not installed" -Class Warning
-        Return
-    }
-    try {
-        $OSDSUSVersion = get-module -name OSDSUS -ErrorAction Stop
-        $WPFUpdatesOSDSUSVersion.Text = $OSDSUSVersion.Version
-        $text = $osdsusversion.version
-        Update-Log -data "Installed version of OSDSUS is $text" -Class Information
-        Return
-    }
-    catch {
-        Update-Log -Data "Whatever you were hoping for, you didn’t get :)" -Class Error
-        Return
-    }
-}
-
-#Function to retrieve current OSDUpdate Version
-Function Get-OSDBCurrentVer {
-    Update-Log -Data "Checking for the most current OSDUpdate version available" -Class Information
-    try {
-        $OSDBCurrentVer = find-module -name OSDUpdate -ErrorAction Stop
-        $WPFUpdatesOSDBCurrentVerTextBox.Text = $OSDBCurrentVer.version
-        $text = $OSDBCurrentVer.version
-        update-log -data "$text is the most current version" -class Information
-        Return
-    }
-    catch {
-        $WPFUpdatesOSDBCurrentVerTextBox.Text = "Network Error"
-        Return
-    }
-}
-
-#Function to retrieve current OSDUSUS Version
-Function Get-OSDSUSCurrentVer {
-    Update-Log -Data "Checking for the most current OSDSUS version available" -Class Information
-    try {
-        $OSDSUSCurrentVer = find-module -name OSDSUS -ErrorAction Stop
-        $WPFUpdatesOSDSUSCurrentVerTextBox.Text = $OSDSUSCurrentVer.version
-        $text = $OSDSUSCurrentVer.version
-        update-log -data "$text is the most current version" -class Information
-        Return
-    }
-    catch {
-        $WPFUpdatesOSDSUSCurrentVerTextBox.Text = "Network Error"
-        Return
-    }
-}
-
-#Function to update or install OSDUpdate
-Function update-OSDB {
-    if ($WPFUpdatesOSDBVersion.Text -eq "Not Installed") {
-        Update-Log -Data "Attempting to install and import OSD Update" -Class Information
-        try {
-            Install-Module OSDUpdate -Force -ErrorAction Stop
-            #Write-Host "Installed module"
-            Update-Log -data "OSD Update module has been installed" -Class Information
-            Import-Module -Name OSDUpdate -Force -ErrorAction Stop
-            #Write-Host "Imported module"
-            Update-Log -Data "OSD Update module has been imported" -Class Information
-            Update-Log -Data "****************************************************************************" -Class Warning
-            Update-Log -Data "Please close WIM Witch and all PowerShell windows, then rerun to continue..." -Class Warning
-            Update-Log -Data "****************************************************************************" -Class Warning
-            #$WPFUpdatesOSDBClosePowerShellTextBlock.visibility = "Visible"
-            $WPFUpdatesOSDListBox.items.add("Please close all PowerShell windows, including WIM Witch, then relaunch app to continue")
-            Return
-        }
-        catch {
-            $WPFUpdatesOSDBVersion.Text = "Inst Fail"
-            Update-Log -Data "Couldn't install OSD Update" -Class Error
-            Update-Log -data $_.Exception.Message -class Error
-            Return
-        }
-    }
-
-    If ($WPFUpdatesOSDBVersion.Text -gt "1.0.0") {
-        Update-Log -data "Attempting to update OSD Update" -class Information
-        try {
-            Update-ModuleOSDUpdate -ErrorAction Stop
-            Update-Log -Data "Updated OSD Update" -Class Information
-            Update-Log -Data "****************************************************************************" -Class Warning
-            Update-Log -Data "Please close WIM Witch and all PowerShell windows, then rerun to continue..." -Class Warning
-            Update-Log -Data "****************************************************************************" -Class Warning
-            #$WPFUpdatesOSDBClosePowerShellTextBlock.visibility = "Visible"
-            $WPFUpdatesOSDListBox.items.add("Please close all PowerShell windows, including WIM Witch, then relaunch app to continue")
-
-            get-OSDBInstallation
-            return
-        }
-        catch {
-            $WPFUpdatesOSDBCurrentVerTextBox.Text = "OSDB Err"
-            Return
-        }
-    }
-}
-
-#Function to update or install OSDSUS
-Function update-OSDSUS {
-    if ($WPFUpdatesOSDSUSVersion.Text -eq "Not Installed") {
-        Update-Log -Data "Attempting to install and import OSDSUS" -Class Information
-        try {
-            Install-Module OSDUpdate -Force -ErrorAction Stop
-            Update-Log -data "OSDSUS module has been installed" -Class Information
-            Import-Module -Name OSDUpdate -Force -ErrorAction Stop
-            Update-Log -Data "OSDSUS module has been imported" -Class Information
-            Update-Log -Data "****************************************************************************" -Class Warning
-            Update-Log -Data "Please close WIM Witch and all PowerShell windows, then rerun to continue..." -Class Warning
-            Update-Log -Data "****************************************************************************" -Class Warning
-            #$WPFUpdatesOSDBClosePowerShellTextBlock.visibility = "Visible"
-            $WPFUpdatesOSDListBox.items.add("Please close all PowerShell windows, including WIM Witch, then relaunch app to continue")
-            Return
-        }
-        catch {
-            $WPFUpdatesOSDSUSVersion.Text = "Inst Fail"
-            Update-Log -Data "Couldn't install OSDSUS" -Class Error
-            Update-Log -data $_.Exception.Message -class Error
-            Return
-        }
-    }
-
-    If ($WPFUpdatesOSDSUSVersion.Text -gt "1.0.0") {
-        Update-Log -data "Attempting to update OSDSUS" -class Information
-        try {
-            uninstall-module -Name osdsus -AllVersions -force
-            install-module -name osdsus -force
-            Update-Log -Data "Updated OSDSUS" -Class Information
-            Update-Log -Data "****************************************************************************" -Class Warning
-            Update-Log -Data "Please close WIM Witch and all PowerShell windows, then rerun to continue..." -Class Warning
-            Update-Log -Data "****************************************************************************" -Class Warning
-            #$WPFUpdatesOSDBClosePowerShellTextBlock.visibility = "Visible"
-            $WPFUpdatesOSDListBox.items.add("Please close all PowerShell windows, including WIM Witch, then relaunch app to continue")
-            get-OSDSUSInstallation
-            return
-        }
-        catch {
-            $WPFUpdatesOSDSUSCurrentVerTextBox.Text = "OSDSUS Err"
-            Return
-        }
-    }
-}
-
-#Function to compare OSDBuilder Versions
-Function compare-OSDBuilderVer {
-    Update-Log -data "Comparing OSD Update module versions" -Class Information
-    if ($WPFUpdatesOSDBVersion.Text -eq "Not Installed") {
-        Return
-    }
-    If ($WPFUpdatesOSDBVersion.Text -eq $WPFUpdatesOSDBCurrentVerTextBox.Text) {
-        Update-Log -Data "OSD Update is up to date" -class Information
-        Return
-    }
-    #$WPFUpdatesOSDBOutOfDateTextBlock.Visibility = "Visible"
-     $WPFUpdatesOSDListBox.items.add("A software update module is out of date. Please click the Install / Update button to update it.")
-    Update-Log -Data "OSD Update appears to be out of date. Run the upgrade function from within WIM Witch to resolve" -class Warning
-
-    Return
-}
-
-#Function to compare OSDSUS Versions
-Function compare-OSDSUSVer {
-    Update-Log -data "Comparing OSDSUS module versions" -Class Information
-    if ($WPFUpdatesOSDSUSVersion.Text -eq "Not Installed") {
-        Return
-    }
-    If ($WPFUpdatesOSDSUSVersion.Text -eq $WPFUpdatesOSDSUSCurrentVerTextBox.Text) {
-        Update-Log -Data "OSDSUS is up to date" -class Information
-        Return
-    }
-    #$WPFUpdatesOSDBOutOfDateTextBlock.Visibility = "Visible"
-    $WPFUpdatesOSDListBox.items.add("A software update module is out of date. Please click the Install / Update button to update it.") | out-null
-    Update-Log -Data "OSDSUS appears to be out of date. Run the upgrade function from within WIM Witch to resolve" -class Warning
-
-    Return
-}
-
 #Function to check for superceded updates
 Function check-superceded($action, $OS, $Build) {
     Update-Log -Data "Checking WIM Witch Update store for superseded updates" -Class Information
@@ -2022,6 +1817,71 @@ function Import-PatchPaladin($Class = 'Error') {
         $WPFUpdatesPatchPaladinVersion.Text = "Load Error"
         Update-Log -Data "Patch Paladin could not be loaded from $path. $($_.Exception.Message)" -Class $Class
         return $false
+    }
+}
+
+#Function to get the newest installed copy of Patch Paladin. The copy in C:\PatchPaladin doesn't count as installed
+function Get-InstalledPatchPaladin {
+    Get-Module -Name PatchPaladin -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1
+}
+
+#Function to turn Install / Update on when there is something to install. ConfigMgr users need Patch Paladin too, for Windows 11 cumulative updates
+function Set-PatchPaladinButton {
+    $WPFUpdateOSDBUpdateButton.IsEnabled = ($script:PatchPaladinCanUpdate -eq $true) -and ($WPFUSCBSelectCatalogSource.SelectedItem -in 'Patch Paladin', 'ConfigMgr')
+}
+
+#Function to look up and show the Patch Paladin version on the PowerShell Gallery. Returns nothing if the lookup fails
+function Get-PatchPaladinCurrentVer {
+    Update-Log -Data "Checking the PowerShell Gallery for the current version of Patch Paladin..." -Class Information
+    try {
+        $current = [version]"$((Find-Module -Name PatchPaladin -Repository PSGallery -ErrorAction Stop).Version)"
+    }
+    catch {
+        $WPFUpdatesOSDBCurrentVerTextBox.Text = "Check Failed"
+        Update-Log -Data "Couldn't check the PowerShell Gallery for Patch Paladin. $($_.Exception.Message)" -Class Warning
+        # Leave the button on, so that it can be used to try again.
+        $script:PatchPaladinCanUpdate = $true
+        Set-PatchPaladinButton
+        return
+    }
+    $WPFUpdatesOSDBCurrentVerTextBox.Text = "$current"
+    $installed = Get-InstalledPatchPaladin
+    $script:PatchPaladinCanUpdate = (-not $installed) -or ($installed.Version -lt $current)
+    if (-not $installed) { Update-Log -Data "Patch Paladin is not installed from the PowerShell Gallery. Version $current is available. Use Install / Update on the Update Catalog tab to install it." -Class Warning }
+    elseif ($installed.Version -lt $current) { Update-Log -Data "Patch Paladin $($installed.Version) is out of date. Version $current is available. Use Install / Update on the Update Catalog tab to update it." -Class Warning }
+    else { Update-Log -Data "Patch Paladin is up to date" -Class Information }
+    Set-PatchPaladinButton
+    return $current
+}
+
+#Function to install or update Patch Paladin from the PowerShell Gallery, and start using it without a restart. Only shows a popup when used from the button
+function Update-PatchPaladin([switch]$ShowPopup) {
+    $loaded = Get-Module -Name PatchPaladin | Select-Object -First 1
+    try {
+        $current = Get-PatchPaladinCurrentVer
+        if (-not $current) { throw "The PowerShell Gallery could not be checked. Check the internet connection and try again." }
+        if (-not $script:PatchPaladinCanUpdate) { return }
+
+        Update-Log -Data "Installing Patch Paladin $current from the PowerShell Gallery. WIM Witch may stop responding until it finishes..." -Class Information
+        Install-Module -Name PatchPaladin -RequiredVersion $current -Repository PSGallery -Scope AllUsers -Force -ErrorAction Stop
+
+        Remove-Module -Name PatchPaladin -Force -ErrorAction SilentlyContinue
+        if (-not (Import-PatchPaladin)) {
+            if ($loaded) {
+                Import-Module (Join-Path $loaded.ModuleBase 'PatchPaladin.psd1') -Global -ErrorAction Stop
+                $WPFUpdatesPatchPaladinVersion.Text = "$($loaded.Version)"
+            }
+            throw "Version $current was installed, but it could not be loaded."
+        }
+        $script:PatchPaladinCanUpdate = $false
+        Set-PatchPaladinButton
+        Update-Log -Data "Patch Paladin $current is installed and ready to use" -Class Information
+    }
+    catch {
+        $text = "Patch Paladin was not installed or updated.`n`n$($_.Exception.Message)"
+        if ($loaded) { $text += "`n`nWIM Witch will keep using version $($loaded.Version)." }
+        if ($ShowPopup) { Show-CustomizationWarning -Title 'Patch Paladin' -Text $text }
+        else { Update-Log -Data ($text -replace '\s*\n\s*', ' ') -Class Error }
     }
 }
 
@@ -7634,9 +7494,10 @@ function update-CMImage {
 #Function to enable disable & options on the Software Update Catalog tab
 function invoke-UpdateTabOptions {
 
+    Set-PatchPaladinButton
+
     if ($WPFUSCBSelectCatalogSource.SelectedItem -eq "None" ){
        
-        $WPFUpdateOSDBUpdateButton.IsEnabled = $false
         $WPFUpdatesDownloadNewButton.IsEnabled = $false
         $WPFUpdatesW10Main.IsEnabled = $false
         $WPFUpdatesS2019.IsEnabled = $false
@@ -7649,8 +7510,6 @@ function invoke-UpdateTabOptions {
 
     # if ($WPFUSCBSelectCatalogSource.SelectedItem -eq "OSDSUS") {
     if ($WPFUSCBSelectCatalogSource.SelectedItem -eq "Patch Paladin") {
-        # Disabled until it supports Patch Paladin. It still installs the old OSDUpdate and OSDSUS modules.
-        $WPFUpdateOSDBUpdateButton.IsEnabled = $false
         $WPFUpdatesDownloadNewButton.IsEnabled = $true
         $WPFUpdatesW10Main.IsEnabled = $true
         $WPFUpdatesS2019.IsEnabled = $true
@@ -7660,12 +7519,10 @@ function invoke-UpdateTabOptions {
         $WPFMISCBCheckForUpdates.IsEnabled = $true
         # update-log -data "OSDSUS selected as update catalog" -class Information
         update-log -data "Patch Paladin selected as update catalog" -class Information
-        # invoke-OSDCheck
 
         }
 
     if ($WPFUSCBSelectCatalogSource.SelectedItem -eq "ConfigMgr") {
-        $WPFUpdateOSDBUpdateButton.IsEnabled = $false
         $WPFUpdatesDownloadNewButton.IsEnabled = $true
         $WPFUpdatesW10Main.IsEnabled = $true
         $WPFUpdatesS2019.IsEnabled = $true
@@ -7994,17 +7851,6 @@ function invoke-MISUpdates{
 
     #fucking 2009 to 20h2
 
-}
-
-#Function to run the osdsus and osdupdate update check functions
-function invoke-OSDCheck{
-
-        Get-OSDBInstallation #Sets OSDUpate version info
-        Get-OSDBCurrentVer #Discovers current version of OSDUpdate
-        compare-OSDBuilderVer #determines if an update of OSDUpdate can be applied
-        get-osdsusinstallation #Sets OSDSUS version info
-        Get-OSDSUSCurrentVer #Discovers current version of OSDSUS
-        compare-OSDSUSVer #determines if an update of OSDSUS can be applied
 }
 
 #Function to update image version, properties, and binary delta replication
@@ -9267,15 +9113,12 @@ if ($WPFUSCBSelectCatalogSource.SelectedIndex -eq 0){
 
 #Load Patch Paladin. Needed for downloads, and for Windows 11 cumulative updates whichever catalog is selected
 Import-PatchPaladin -Class Warning | Out-Null
+if ($UpdatePoShModules -eq $true -and $DownloadUpdates -eq $true) { Update-PatchPaladin }
+    else { Get-PatchPaladinCurrentVer | Out-Null }
 
 #Function download-patches($build,$OS)
 
 if ($DownloadUpdates -eq $true) {
-#    If (($UpdatePoShModules -eq $true) -and ($WPFUpdatesOSDBOutOfDateTextBlock.Visibility -eq "Visible")) { 
-    If ($UpdatePoShModules -eq $true ) { 
-        update-OSDB
-        Update-OSDSUS 
-    }
 
    
     if ($Server2016 -eq $true){
@@ -9363,11 +9206,8 @@ $WPFDriverDir5Button.Add_Click( { SelectDriverSource -DriverTextBoxNumber $WPFDr
 #Make it So Button, which builds the WIM file
 $WPFMISMakeItSoButton.Add_Click( { MakeItSo -appx $global:SelectedAppx }) 
 
-#Update OSDBuilder Button
-$WPFUpdateOSDBUpdateButton.Add_Click( {
-        update-OSDB
-        Update-OSDSUS 
-    }) 
+#Install or update Patch Paladin
+$WPFUpdateOSDBUpdateButton.Add_Click( { Update-PatchPaladin -ShowPopup })
 
 #Update patch source
 $WPFUpdatesDownloadNewButton.Add_Click( { update-patchsource })

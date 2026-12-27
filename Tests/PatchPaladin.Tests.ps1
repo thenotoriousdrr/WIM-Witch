@@ -4,7 +4,7 @@ BeforeAll {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile(
         (Join-Path $PSScriptRoot '..\WIMWitch.ps1'), [ref]$tokens, [ref]$errors)
     if ($errors) { throw ($errors | Out-String) }
-    foreach ($name in 'Import-PatchPaladin', 'check-patchpaladin', 'check-currentupdates', 'Write-PatchPaladinLog', 'download-patches', 'update-patchsource', 'MakeItSo', 'run-configfile', 'invoke-UpdateTabOptions') {
+    foreach ($name in 'Import-PatchPaladin', 'Get-InstalledPatchPaladin', 'Set-PatchPaladinButton', 'Get-PatchPaladinCurrentVer', 'Update-PatchPaladin', 'check-patchpaladin', 'check-currentupdates', 'Write-PatchPaladinLog', 'download-patches', 'update-patchsource', 'MakeItSo', 'run-configfile', 'invoke-UpdateTabOptions') {
         $definition = $ast.Find({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -98,6 +98,118 @@ Describe 'Patch Paladin loading' {
         check-patchpaladin | Should -BeFalse
         New-TestModule (Split-Path $script:LocalCopy) '0.1.0'
         check-patchpaladin | Should -BeTrue
+    }
+}
+
+Describe 'Installing and updating Patch Paladin' {
+    BeforeAll {
+        function Find-Module { param($Name, $Repository, $ErrorAction) }
+        function Install-Module { param($Name, $RequiredVersion, $Repository, $Scope, [switch]$Force, $ErrorAction) }
+        function Show-CustomizationWarning { param($Text, $Title) }
+    }
+    BeforeEach {
+        $script:WimRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:LocalCopy = Join-Path $script:WimRoot 'local\PatchPaladin.psd1'
+        $script:modulePath = $env:PSModulePath
+        $env:PSModulePath = Join-Path $script:WimRoot 'modules'
+        New-Item -Path $env:PSModulePath -ItemType Directory -Force | Out-Null
+        Remove-Module PatchPaladin -Force -ErrorAction SilentlyContinue
+        $script:PatchPaladinCanUpdate = $null
+        $script:WPFUpdatesPatchPaladinVersion = [pscustomobject]@{ Text = '' }
+        $script:WPFUpdatesOSDBCurrentVerTextBox = [pscustomobject]@{ Text = '' }
+        $script:WPFUpdateOSDBUpdateButton = [pscustomobject]@{ IsEnabled = $false }
+        $script:WPFUSCBSelectCatalogSource = [pscustomobject]@{ SelectedItem = 'Patch Paladin' }
+        $script:newModule = 'function Get-PaladinUpdate {}'
+        Mock Update-Log {}
+        Mock Find-Module { [pscustomobject]@{ Version = '1.2.0' } }
+        Mock Install-Module { New-TestModule (Join-Path $env:PSModulePath "PatchPaladin\$RequiredVersion") $RequiredVersion $script:newModule }
+        Mock Show-CustomizationWarning {}
+    }
+    AfterEach {
+        Remove-Module PatchPaladin -Force -ErrorAction SilentlyContinue
+        $env:PSModulePath = $script:modulePath
+    }
+
+    It 'turns the button on only when there is something to install; installed=<Installed>, source=<Source>' -ForEach @(
+        @{ Installed = $null; Source = 'Patch Paladin'; On = $true }
+        @{ Installed = '1.1.9'; Source = 'Patch Paladin'; On = $true }
+        @{ Installed = '1.1.9'; Source = 'ConfigMgr'; On = $true }
+        @{ Installed = '1.1.9'; Source = 'None'; On = $false }
+        @{ Installed = '1.2.0'; Source = 'Patch Paladin'; On = $false }
+        @{ Installed = '1.10.0'; Source = 'Patch Paladin'; On = $false }
+    ) {
+        if ($Installed) { New-TestModule (Join-Path $env:PSModulePath "PatchPaladin\$Installed") $Installed }
+        $script:WPFUSCBSelectCatalogSource.SelectedItem = $Source
+        Get-PatchPaladinCurrentVer | Should -Be '1.2.0'
+        $script:WPFUpdatesOSDBCurrentVerTextBox.Text | Should -Be '1.2.0'
+        $script:WPFUpdateOSDBUpdateButton.IsEnabled | Should -Be $On
+    }
+
+    It 'shows a failed check and leaves the button on to try again' {
+        Mock Find-Module { throw 'offline' }
+        Get-PatchPaladinCurrentVer | Should -BeNullOrEmpty
+        $script:WPFUpdatesOSDBCurrentVerTextBox.Text | Should -Be 'Check Failed'
+        $script:WPFUpdateOSDBUpdateButton.IsEnabled | Should -BeTrue
+        Should -Invoke Update-Log -Times 1 -Exactly -ParameterFilter { $Class -eq 'Warning' -and $Data -like '*offline*' }
+    }
+
+    It 'installs for all users and switches to the new version without a restart; before=<Before>' -ForEach @(
+        @{ Before = 'nothing' }
+        @{ Before = 'the copied folder' }
+        @{ Before = 'an older installed version' }
+    ) {
+        if ($Before -eq 'the copied folder') { New-TestModule (Split-Path $script:LocalCopy) '0.1.0' }
+        if ($Before -eq 'an older installed version') { New-TestModule (Join-Path $env:PSModulePath 'PatchPaladin\1.0.0') '1.0.0' }
+        Import-PatchPaladin | Out-Null
+        Update-PatchPaladin -ShowPopup
+        @(Get-Module PatchPaladin).Version | Should -Be '1.2.0'
+        $script:WPFUpdatesPatchPaladinVersion.Text | Should -Be '1.2.0'
+        $script:WPFUpdateOSDBUpdateButton.IsEnabled | Should -BeFalse
+        Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Scope -eq 'AllUsers' -and $Repository -eq 'PSGallery' -and $Force }
+        Should -Invoke Show-CustomizationWarning -Times 0
+    }
+
+    It 'keeps the version in use when <Case>, and only shows a popup when used from the button' -ForEach @(
+        @{ Case = 'the Gallery cannot be reached'; Break = { Mock Find-Module { throw 'offline' } } }
+        @{ Case = 'the install fails'; Break = { Mock Install-Module { throw 'access denied' } } }
+        @{ Case = 'the new version is broken'; Break = { $script:newModule = 'throw "broken module"' } }
+    ) {
+        New-TestModule (Split-Path $script:LocalCopy) '0.1.0'
+        Import-PatchPaladin | Out-Null
+        . $Break
+        Update-PatchPaladin -ShowPopup
+        (Get-Module PatchPaladin).Version | Should -Be '0.1.0'
+        $script:WPFUpdatesPatchPaladinVersion.Text | Should -Be '0.1.0'
+        Should -Invoke Show-CustomizationWarning -Times 1 -Exactly -ParameterFilter { $Text -like '*keep using version 0.1.0*' }
+        if ($Case -ne 'the new version is broken') {
+            Update-PatchPaladin
+            Should -Invoke Show-CustomizationWarning -Times 1 -Exactly
+            Should -Invoke Update-Log -Times 1 -Exactly -ParameterFilter { $Class -eq 'Error' -and $Data -like 'Patch Paladin was not installed or updated.*' }
+        }
+    }
+
+    It 'installs nothing when it is already current' {
+        New-TestModule (Join-Path $env:PSModulePath 'PatchPaladin\1.2.0') '1.2.0'
+        Update-PatchPaladin -ShowPopup
+        Should -Invoke Install-Module -Times 0
+        Should -Invoke Show-CustomizationWarning -Times 0
+    }
+
+    It 'only installs at startup with -UpdatePoShModules and -DownloadUpdates; update=<Update>, download=<Download>' -ForEach @(
+        @{ Update = $true; Download = $true; Installs = 1 }
+        @{ Update = $true; Download = $false; Installs = 0 }
+        @{ Update = $false; Download = $true; Installs = 0 }
+    ) {
+        $startup = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -like '$UpdatePoShModules -eq*'
+        }, $true)
+        $startup | Should -Not -BeNullOrEmpty
+        $UpdatePoShModules = $Update
+        $DownloadUpdates = $Download
+        . ([scriptblock]::Create($startup.Extent.Text))
+        Should -Invoke Find-Module -Times 1 -Exactly
+        Should -Invoke Install-Module -Times $Installs -Exactly
     }
 }
 
