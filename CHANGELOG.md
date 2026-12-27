@@ -14,6 +14,7 @@ Not released yet.
 - Added an image check before the WIM is saved, with a report in the target folder. Command line builds that don't pass exit with code 1
 - Check for updates when running now works with Patch Paladin, and stops the build if the check fails
 - Added the name of each downloaded update file, Patch Paladin warnings, and other messages that only showed in the console, to the log
+- Added a download of the latest Windows 11 to the Import WIM + .Net tab, as an alternative to an ISO. It imports the WIM, .Net binaries and ISO files
 - Added Language Pack and Feature On Demand ISO downloads, and support for local ISOs
 - Added Inbox Apps import, and reinstallation of the apps after language packs are added
 - Added default language selection on the Customizations tab

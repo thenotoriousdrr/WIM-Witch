@@ -56,6 +56,7 @@ Added the total build time to the log
 Added an image check before the WIM is saved, with a report in the target folder. Command line builds that don't pass exit with code 1
 Check for updates when running now works with Patch Paladin, and stops the build if the check fails
 Added the name of each downloaded update file, Patch Paladin warnings, and other messages that only showed in the console, to the log
+Added a download of the latest Windows 11 to the Import WIM + .Net tab, as an alternative to an ISO. It imports the WIM, .Net binaries and ISO files
 Added Language Pack and Feature On Demand ISO downloads, and support for local ISOs
 Added Inbox Apps import, and reinstallation of the apps after language packs are added
 Added default language selection on the Customizations tab
@@ -248,16 +249,20 @@ $inputXML = @"
         <TabControl x:Name="TabControl" Margin="-3,-1,3,1" Background="#FFACACAC" BorderBrush="#FF610536" >
             <TabItem Header="Import WIM + .Net" Height="20" MinWidth="100">
                 <Grid>
-                    <TextBox x:Name="ImportISOTextBox" HorizontalAlignment="Left" Height="42" Margin="26,85,0,0" Text="ISO to import from..." VerticalAlignment="Top" Width="500" IsEnabled="False" HorizontalScrollBarVisibility="Visible"/>
-                    <TextBlock HorizontalAlignment="Left" Margin="26,56,0,0" TextWrapping="Wrap" Text="Select a Windows ISO:" VerticalAlignment="Top" Height="26" Width="353"/>
-                    <Button x:Name="ImportImportSelectButton" Content="Select" HorizontalAlignment="Left" Margin="553,85,0,0" VerticalAlignment="Top" Width="75"/>
-                    <TextBlock HorizontalAlignment="Left" Margin="26,149,0,0" TextWrapping="Wrap" Text="Select the item(s) to import:" VerticalAlignment="Top" Width="263"/>
-                    <CheckBox x:Name="ImportWIMCheckBox" Content="Install.wim" HorizontalAlignment="Left" Margin="44,171,0,0" VerticalAlignment="Top"/>
-                    <CheckBox x:Name="ImportDotNetCheckBox" Content=".Net Binaries" HorizontalAlignment="Left" Margin="44,191,0,0" VerticalAlignment="Top"/>
-                    <TextBlock HorizontalAlignment="Left" Margin="26,240,0,0" TextWrapping="Wrap" Text="New name for the imported WIM:" VerticalAlignment="Top" Width="311"/>
-                    <TextBox x:Name="ImportNewNameTextBox" HorizontalAlignment="Left" Height="23" Margin="26,261,0,0" TextWrapping="Wrap" Text="Name for the imported WIM" VerticalAlignment="Top" Width="500" IsEnabled="False"/>
-                    <Button x:Name="ImportImportButton" Content="Import" HorizontalAlignment="Left" Margin="553,261,0,0" VerticalAlignment="Top" Width="75" IsEnabled="False"/>
-                    <CheckBox x:Name="ImportISOCheckBox" Content="ISO / Upgrade Package Files" HorizontalAlignment="Left" Margin="44,212,0,0" VerticalAlignment="Top"/>
+                    <TextBox x:Name="ImportISOTextBox" HorizontalAlignment="Left" Height="42" Margin="44,44,0,0" Text="ISO to import from..." VerticalAlignment="Top" Width="482" IsEnabled="False" HorizontalScrollBarVisibility="Visible"/>
+                    <RadioButton x:Name="ImportRBISO" GroupName="ImportSource" Content="Select a Windows ISO" IsChecked="True" HorizontalAlignment="Left" Margin="26,22,0,0" VerticalAlignment="Top"/>
+                    <RadioButton x:Name="ImportRBDownload" GroupName="ImportSource" Content="Download the latest Windows 11 from Microsoft" HorizontalAlignment="Left" Margin="26,104,0,0" VerticalAlignment="Top"/>
+                    <ComboBox x:Name="ImportCBDownloadLanguage" HorizontalAlignment="Left" Margin="44,126,0,0" VerticalAlignment="Top" Width="285" IsEnabled="False"/>
+                    <ComboBox x:Name="ImportCBDownloadEdition" HorizontalAlignment="Left" Margin="339,126,0,0" VerticalAlignment="Top" Width="187" IsEnabled="False"/>
+                    <TextBlock x:Name="ImportDownloadStatus" HorizontalAlignment="Left" Margin="44,154,0,0" TextWrapping="Wrap" Text="" VerticalAlignment="Top" Width="690"/>
+                    <Button x:Name="ImportImportSelectButton" Content="Select" HorizontalAlignment="Left" Margin="553,44,0,0" VerticalAlignment="Top" Width="75"/>
+                    <TextBlock HorizontalAlignment="Left" Margin="26,192,0,0" TextWrapping="Wrap" Text="Select the item(s) to import:" VerticalAlignment="Top" Width="263"/>
+                    <CheckBox x:Name="ImportWIMCheckBox" Content="Install.wim" HorizontalAlignment="Left" Margin="44,214,0,0" VerticalAlignment="Top"/>
+                    <CheckBox x:Name="ImportDotNetCheckBox" Content=".Net Binaries" HorizontalAlignment="Left" Margin="44,234,0,0" VerticalAlignment="Top"/>
+                    <TextBlock HorizontalAlignment="Left" Margin="26,288,0,0" TextWrapping="Wrap" Text="New name for the imported WIM:" VerticalAlignment="Top" Width="311"/>
+                    <TextBox x:Name="ImportNewNameTextBox" HorizontalAlignment="Left" Height="23" Margin="26,309,0,0" TextWrapping="Wrap" Text="Name for the imported WIM" VerticalAlignment="Top" Width="500" IsEnabled="False"/>
+                    <Button x:Name="ImportImportButton" Content="Import" HorizontalAlignment="Left" Margin="553,309,0,0" VerticalAlignment="Top" Width="75" IsEnabled="False"/>
+                    <CheckBox x:Name="ImportISOCheckBox" Content="ISO / Upgrade Package Files" HorizontalAlignment="Left" Margin="44,255,0,0" VerticalAlignment="Top"/>
                     <Button x:Name="ImportBDJ" Content="Tell Me a Dad Joke" HorizontalAlignment="Left" Margin="639,383,0,0" VerticalAlignment="Top" Width="109" Visibility="Hidden"/>
                 </Grid>
             </TabItem>
@@ -1838,7 +1843,12 @@ function Get-PatchPaladinCurrentVer {
     }
     catch {
         $WPFUpdatesOSDBCurrentVerTextBox.Text = "Check Failed"
-        Update-Log -Data "Couldn't check the PowerShell Gallery for Patch Paladin. $($_.Exception.Message)" -Class Warning
+        # Repositories are registered for each account, and some companies remove or block the Gallery.
+        $script:PatchPaladinCheckError = if (-not (Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue)) {
+            "The PowerShell Gallery isn't set up for this account. If your organization allows it, run this in PowerShell with the account that runs WIM Witch, and then try again: Register-PSRepository -Default"
+        }
+        else { "The PowerShell Gallery couldn't be reached. Check the internet connection, and whether your organization blocks the Gallery. $($_.Exception.Message)" }
+        Update-Log -Data "Couldn't check for a newer version of Patch Paladin. $script:PatchPaladinCheckError" -Class Warning
         # Leave the button on, so that it can be used to try again.
         $script:PatchPaladinCanUpdate = $true
         Set-PatchPaladinButton
@@ -1859,7 +1869,7 @@ function Update-PatchPaladin([switch]$ShowPopup) {
     $loaded = Get-Module -Name PatchPaladin | Select-Object -First 1
     try {
         $current = Get-PatchPaladinCurrentVer
-        if (-not $current) { throw "The PowerShell Gallery could not be checked. Check the internet connection and try again." }
+        if (-not $current) { throw $script:PatchPaladinCheckError }
         if (-not $script:PatchPaladinCanUpdate) { return }
 
         Update-Log -Data "Installing Patch Paladin $current from the PowerShell Gallery. WIM Witch may stop responding until it finishes..." -Class Information
@@ -1880,6 +1890,8 @@ function Update-PatchPaladin([switch]$ShowPopup) {
     catch {
         $text = "Patch Paladin was not installed or updated.`n`n$($_.Exception.Message)"
         if ($loaded) { $text += "`n`nWIM Witch will keep using version $($loaded.Version)." }
+        # An installed copy is always used before the one in C:\PatchPaladin, so this only helps when there isn't one.
+        if (-not (Get-InstalledPatchPaladin)) { $text += "`n`nWithout the Gallery, you can download Patch Paladin from https://github.com/thenotoriousdrr/PatchPaladin, copy it to C:\PatchPaladin, and restart WIM Witch." }
         if ($ShowPopup) { Show-CustomizationWarning -Title 'Patch Paladin' -Text $text }
         else { Update-Log -Data ($text -replace '\s*\n\s*', ' ') -Class Error }
     }
@@ -4090,6 +4102,278 @@ function import-iso{
         Update-Log -Data "provision a drive letter. Use the Dismount-DiskImage command to manaully dismount." -Class Error
     }
     update-log -data "Importing complete" -class Information
+}
+
+#Function to get the Windows 11 release for a build number. Add new releases here. Returns nothing for one WIM Witch doesn't know yet
+function Get-DownloadRelease($Build) {
+    switch ($Build) {
+        '26100' { '24H2' }
+        '26200' { '25H2' }
+        '26300' { '26H2' }
+    }
+}
+
+#Function to show text under the download choices. The render call is needed because imports run on the UI thread
+function Show-DownloadStatus($Text) {
+    $WPFImportDownloadStatus.Text = $Text
+    $WPFImportDownloadStatus.Dispatcher.Invoke([action]{}, [System.Windows.Threading.DispatcherPriority]::Render)
+}
+
+#Function to get the catalog the Media Creation Tool uses. Microsoft doesn't document this lookup, so it can change without notice
+function Get-DownloadCatalog {
+    $folder = Join-Path ([IO.Path]::GetTempPath()) ('WIMWitch-' + [guid]::NewGuid().ToString('N'))
+    New-Item -Path $folder -ItemType Directory -ErrorAction Stop | Out-Null
+    try {
+        $body = '{"Products":"PN=Windows.Products.Cab.amd64&V=0.0.0.0","DeviceAttributes":"DUScan=1;OSVersion=10.0.26100.1"}'
+        $reply = Invoke-RestMethod -Uri 'https://fe3cr.delivery.mp.microsoft.com:443/UpdateMetadataService/updates/search/v1/bydeviceinfo' -Method Post -ContentType 'application/json' -Body $body -Headers @{ Accept = '*/*' } -TimeoutSec 60 -ErrorAction Stop
+        $file = @($reply.FileLocations) | Where-Object { $_.FileName -eq 'products.cab' } | Select-Object -First 1
+        if (-not $file) { throw "Microsoft did not return a list of downloads." }
+        $cab = Join-Path $folder 'products.cab'
+        Invoke-WebRequest -Uri $file.Url -OutFile $cab -UseBasicParsing -ErrorAction Stop
+        $sha = [Security.Cryptography.SHA256]::Create()
+        if ([Convert]::ToBase64String($sha.ComputeHash([IO.File]::ReadAllBytes($cab))) -ne $file.Digest) { throw "The list of downloads doesn't match its hash." }
+        # The hashes of the Windows files come from this list, so it has to be from Microsoft.
+        $signature = Get-AuthenticodeSignature -FilePath $cab
+        if ("$($signature.Status)" -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike '*O=Microsoft Corporation*') { throw "The list of downloads isn't signed by Microsoft." }
+        $products = Join-Path $folder 'products.xml'
+        & "$env:windir\System32\expand.exe" $cab -F:products.xml $products | Out-Null
+        [xml](Get-Content -LiteralPath $products -Raw -ErrorAction Stop)
+    }
+    finally { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+#Function to list the x64 downloads in the catalog, one for each language and edition
+function ConvertFrom-DownloadCatalog([xml]$Catalog) {
+    # The business file also has Education and Pro, so one download covers all three. Home is in the consumer file.
+    $editions = @(
+        @{ Name = 'Enterprise'; Id = 'Enterprise'; Source = 'Enterprise' }
+        @{ Name = 'Education'; Id = 'Education'; Source = 'Enterprise' }
+        @{ Name = 'Pro'; Id = 'Professional'; Source = 'Enterprise' }
+        @{ Name = 'Home'; Id = 'Core'; Source = 'Core' }
+    )
+    $files = @($Catalog.SelectNodes('//File') | Where-Object { $_.Architecture -eq 'x64' -and $_.Edition -in 'Enterprise', 'Core' })
+    foreach ($edition in $editions) {
+        foreach ($file in $files | Where-Object { $_.Edition -eq $edition.Source }) {
+            if ($file.FileName -notmatch '^(\d+)\.(\d+)\.[\w.-]+\.esd$') { continue }
+            [pscustomobject]@{
+                Language = $file.Language; Edition = $edition.Name; EditionId = $edition.Id
+                Build = "$($Matches[1]).$($Matches[2])"; Release = Get-DownloadRelease $Matches[1]
+                FileName = $file.FileName; Uri = $file.FilePath; Sha256 = $file.Sha256; Length = [long]$file.Size
+            }
+        }
+    }
+}
+
+#Function to get the download that matches the chosen language and edition
+function Get-SelectedDownload {
+    $script:DownloadMedia | Where-Object { $_.Language -eq $WPFImportCBDownloadLanguage.SelectedItem -and $_.Edition -eq $WPFImportCBDownloadEdition.SelectedItem } | Select-Object -First 1
+}
+
+#Function to show what will be downloaded
+function Update-DownloadStatus {
+    if ($WPFImportRBDownload.IsChecked -ne $true) { Show-DownloadStatus ''; return }
+    $media = Get-SelectedDownload
+    if (-not $media) { return }
+    $text = "Windows 11 $($media.Release), build $($media.Build), {0:N2} GB" -f ($media.Length / 1GB)
+    if (-not $media.Release) { $text = "Build $($media.Build) is newer than this version of WIM Witch supports." }
+    elseif (Test-Path -LiteralPath (Join-Path "$PSScriptRoot\imports\ISO" $media.FileName) -PathType Leaf) { $text += ', already downloaded' }
+    Show-DownloadStatus $text
+}
+
+#Function to switch between importing from an ISO and downloading. Looks up the downloads the first time they're needed
+function Set-ImportSource {
+    $download = $WPFImportRBDownload.IsChecked -eq $true
+    $WPFImportImportSelectButton.IsEnabled = -not $download
+    $WPFImportCBDownloadLanguage.IsEnabled = $download
+    $WPFImportCBDownloadEdition.IsEnabled = $download
+    if ($download -and -not $script:DownloadMedia) {
+        Show-DownloadStatus 'Checking what Microsoft has available...'
+        try {
+            $script:DownloadMedia = @(ConvertFrom-DownloadCatalog -Catalog (Get-DownloadCatalog))
+            if (-not $script:DownloadMedia) { throw "The list has no downloads that WIM Witch can use." }
+        }
+        catch {
+            $script:DownloadMedia = $null
+            $WPFImportCBDownloadLanguage.IsEnabled = $false
+            $WPFImportCBDownloadEdition.IsEnabled = $false
+            Show-DownloadStatus 'The download is not available right now. Click the option again to retry, or use an ISO.'
+            Show-CustomizationWarning -Title 'Windows 11 download' -Text "WIM Witch couldn't find out what Microsoft has available to download.`n`n$($_.Exception.Message)`n`nTry again later, or import from an ISO."
+            return
+        }
+        foreach ($language in $script:DownloadMedia.Language | Sort-Object -Unique) { $WPFImportCBDownloadLanguage.Items.Add($language) | Out-Null }
+        foreach ($edition in 'Enterprise', 'Education', 'Pro', 'Home') { $WPFImportCBDownloadEdition.Items.Add($edition) | Out-Null }
+        $WPFImportCBDownloadEdition.SelectedItem = 'Enterprise'
+        $WPFImportCBDownloadLanguage.SelectedItem = 'English (United States)'
+        if ($WPFImportCBDownloadLanguage.SelectedIndex -lt 0) { $WPFImportCBDownloadLanguage.SelectedIndex = 0 }
+    }
+    Update-DownloadStatus
+}
+
+#Function to download a file, continuing from a partial download if there is one
+function Save-DownloadFile($Uri, $Destination, [long]$Length) {
+    $have = 0L
+    if (Test-Path -LiteralPath $Destination -PathType Leaf) { $have = (Get-Item -LiteralPath $Destination).Length }
+    if ($have -gt $Length) { Remove-Item -LiteralPath $Destination -ErrorAction Stop; $have = 0L }
+    if ($have -eq $Length) { return }
+    $response = $source = $target = $null
+    try {
+        $request = [Net.HttpWebRequest]::Create($Uri)
+        $request.ReadWriteTimeout = 120000
+        if ($have) {
+            $request.AddRange($have)
+            Update-Log -Data ("Resuming the download from {0:N2} GB" -f ($have / 1GB)) -Class Information
+        }
+        $response = $request.GetResponse()
+        # Start again if the server ignored the request to resume.
+        if ($have -and $response.StatusCode -ne [Net.HttpStatusCode]::PartialContent) { $have = 0L }
+        $source = $response.GetResponseStream()
+        $target = [IO.FileStream]::new($Destination, $(if ($have) { [IO.FileMode]::Append } else { [IO.FileMode]::Create }), [IO.FileAccess]::Write)
+        $buffer = [byte[]]::new(4MB)
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while (($read = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $target.Write($buffer, 0, $read)
+            $have += $read
+            if ($clock.ElapsedMilliseconds -gt 500) {
+                $clock.Restart()
+                $percent = [Math]::Min(100, [int](100 * $have / $Length))
+                Write-Progress -Activity 'Downloading Windows 11' -Status "$percent%" -PercentComplete $percent
+                Show-DownloadStatus ("Downloading Windows 11: $percent% of {0:N2} GB" -f ($Length / 1GB))
+            }
+        }
+    }
+    finally {
+        foreach ($item in $target, $source, $response) { if ($item) { $item.Dispose() } }
+        Write-Progress -Activity 'Downloading Windows 11' -Completed
+    }
+    if ((Get-Item -LiteralPath $Destination).Length -ne $Length) { throw "The download stopped early." }
+}
+
+#Function to download and verify a Windows 11 file, or reuse one that has already been downloaded. Returns its path
+function Save-DownloadMedia($Media) {
+    $cache = Join-Path $PSScriptRoot 'imports\ISO'
+    New-Item -Path $cache -ItemType Directory -Force -ErrorAction Stop | Out-Null
+    $destination = Join-Path $cache $Media.FileName
+    if (Test-Path -LiteralPath $destination -PathType Leaf) {
+        Update-Log -Data "Checking the file that was already downloaded: $destination" -Class Information
+        Show-DownloadStatus 'Checking the file that was already downloaded...'
+        if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256 -ErrorAction Stop).Hash -eq $Media.Sha256) { return $destination }
+        Update-Log -Data "The file is damaged or incomplete. Downloading it again..." -Class Warning
+        Remove-Item -LiteralPath $destination -Force -ErrorAction Stop
+    }
+    $partial = $destination + '.partial'
+    $have = if (Test-Path -LiteralPath $partial -PathType Leaf) { (Get-Item -LiteralPath $partial).Length } else { 0L }
+    Assert-LpFodFreeSpace -Path $cache -Bytes ([Math]::Max(0L, $Media.Length - $have))
+    Update-Log -Data "Downloading $($Media.FileName) from Microsoft..." -Class Information
+    foreach ($attempt in 1..3) {
+        try { Save-DownloadFile -Uri $Media.Uri -Destination $partial -Length $Media.Length; break }
+        catch {
+            if ($attempt -eq 3) { throw "The download failed. Click Import to continue from where it stopped. $($_.Exception.Message)" }
+            Update-Log -Data "The download was interrupted. Trying again... $($_.Exception.Message)" -Class Warning
+            Start-Sleep -Seconds 5
+        }
+    }
+    Show-DownloadStatus 'Checking the download...'
+    if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256 -ErrorAction Stop).Hash -ne $Media.Sha256) {
+        Remove-Item -LiteralPath $partial -Force -ErrorAction Stop
+        throw "The downloaded file doesn't match Microsoft's hash, so it was deleted. Try again."
+    }
+    Move-Item -LiteralPath $partial -Destination $destination -ErrorAction Stop
+    Update-Log -Data "Download complete and verified: $destination" -Class Information
+
+    # Older builds of the same file are no use once a newer one is here.
+    $kind = $Media.FileName -replace '^.*_(CLIENT\w+_x64FRE_.+\.esd)$', '$1'
+    if ($kind -ne $Media.FileName) {
+        Get-ChildItem -LiteralPath $cache -File | Where-Object { $_.Name -ne $Media.FileName -and ($_.Name -like "*_$kind" -or $_.Name -like "*_$kind.partial") } | ForEach-Object {
+            Update-Log -Data "Deleting an older download: $($_.Name)" -Class Information
+            Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+        }
+    }
+    return $destination
+}
+
+#Function to download Windows 11 and import it into the same folders as an ISO
+function import-download {
+    $media = Get-SelectedDownload
+    if (-not $media) { Update-Log -Data "Choose a language and edition to download, and then try again" -Class Error; return }
+    if (-not $media.Release) { Update-Log -Data "This version of WIM Witch doesn't support Windows 11 build $($media.Build)" -Class Error; return }
+
+    $newname = $WPFImportNewNameTextBox.Text
+    if ($WPFImportWIMCheckBox.IsChecked -eq $true) {
+        if (($newname -eq "") -or ($newname -eq "Name for the imported WIM")) {
+            Update-Log -Data "Enter a valid file name for the imported WIM and then try again" -Class Error
+            return
+        }
+        if ($newname -notlike "*.wim") { $newname = $newname + ".wim" }
+        if (Test-Path -LiteralPath "$PSScriptRoot\Imports\WIM\$newname") {
+            Update-Log -Data "Destination WIM name already exists. Provide a new name and try again." -Class Error
+            return
+        }
+    }
+
+    $staging = "$PSScriptRoot\Staging\Download"
+    try {
+        Update-Log -Data "Importing Windows 11 $($media.Release) $($media.Edition), $($media.Language), build $($media.Build)" -Class Information
+        $esd = Save-DownloadMedia -Media $media
+        if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction Stop }
+        New-Item -Path $staging -ItemType Directory -ErrorAction Stop | Out-Null
+        # An exported edition is about 8 GB. The setup files and boot.wim are about 1 GB.
+        Assert-LpFodFreeSpace -Path $staging -Bytes $(if ($WPFImportWIMCheckBox.IsChecked -eq $true) { 12GB } else { 2GB })
+
+        if ($WPFImportWIMCheckBox.IsChecked -eq $true) {
+            Show-DownloadStatus 'Finding the edition...'
+            $index = foreach ($image in Get-WindowsImage -ImagePath $esd -ErrorAction Stop) {
+                if ((Get-WindowsImage -ImagePath $esd -Index $image.ImageIndex -ErrorAction Stop).EditionId -eq $media.EditionId) { $image.ImageIndex; break }
+            }
+            if (-not $index) { throw "$($media.Edition) was not found in the downloaded file." }
+            Update-Log -Data "Exporting $($media.Edition) to a WIM. This can take several minutes, and WIM Witch won't respond until it finishes..." -Class Information
+            Show-DownloadStatus "Exporting $($media.Edition) to a WIM. This can take several minutes..."
+            Export-WindowsImage -SourceImagePath $esd -SourceIndex $index -DestinationImagePath "$staging\install.wim" -CompressionType Fast -ErrorAction Stop | Out-Null
+            New-Item -Path "$PSScriptRoot\Imports\WIM" -ItemType Directory -Force -ErrorAction Stop | Out-Null
+            Move-Item -LiteralPath "$staging\install.wim" -Destination "$PSScriptRoot\Imports\WIM\$newname" -ErrorAction Stop
+            Update-Log -Data "WIM importation complete" -Class Information
+        }
+
+        if (($WPFImportDotNetCheckBox.IsChecked -eq $true) -or ($WPFImportISOCheckBox.IsChecked -eq $true)) {
+            Update-Log -Data "Extracting the Windows Setup files..." -Class Information
+            Show-DownloadStatus 'Extracting the Windows Setup files...'
+            $setup = "$staging\media"
+            New-Item -Path $setup -ItemType Directory -ErrorAction Stop | Out-Null
+            Expand-WindowsImage -ImagePath $esd -Index 1 -ApplyPath $setup -ErrorAction Stop | Out-Null
+        }
+
+        if ($WPFImportDotNetCheckBox.IsChecked -eq $true) {
+            Update-Log -Data "Copying .Net binaries..." -Class Information
+            $dotnet = @(Get-ChildItem -Path "$setup\sources\sxs\*netfx3*" -File -ErrorAction SilentlyContinue)
+            if (-not $dotnet) { throw "The .Net binaries were not found in the downloaded file." }
+            $path = "$PSScriptRoot\Imports\DotNet\Windows 11\$($media.Release)"
+            New-Item -Path $path -ItemType Directory -Force -ErrorAction Stop | Out-Null
+            $dotnet | Copy-Item -Destination $path -Force -ErrorAction Stop
+        }
+
+        if ($WPFImportISOCheckBox.IsChecked -eq $true) {
+            Update-Log -Data "Importing ISO/Upgrade Package files..." -Class Information
+            Show-DownloadStatus 'Creating boot.wim...'
+            # Index 2 is Windows PE and index 3 is Windows Setup, the same as boot.wim on an ISO.
+            Export-WindowsImage -SourceImagePath $esd -SourceIndex 2 -DestinationImagePath "$setup\sources\boot.wim" -CompressionType Max -ErrorAction Stop | Out-Null
+            Export-WindowsImage -SourceImagePath $esd -SourceIndex 3 -DestinationImagePath "$setup\sources\boot.wim" -CompressionType Max -Setbootable -ErrorAction Stop | Out-Null
+            Publish-LpFodRepository -Source $setup -Destination "$PSScriptRoot\imports\iso\Windows 11\$($media.Release)"
+        }
+
+        Update-Log -Data "Importing complete" -Class Information
+        Show-DownloadStatus "Import complete: Windows 11 $($media.Release) $($media.Edition), build $($media.Build)"
+    }
+    catch {
+        Update-Log -Data "The import stopped. $($_.Exception.Message)" -Class Error
+        Show-DownloadStatus "The import stopped. $($_.Exception.Message)"
+    }
+    finally {
+        if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+#Function for the Import button. Uses whichever source is selected
+function start-import {
+    if ($WPFImportRBDownload.IsChecked -eq $true) { import-download } else { import-iso }
 }
 
 #function to select ISO for import
@@ -9234,8 +9518,14 @@ $WPFSLLoadButton.Add_click( { select-config })
 #Button to select ISO for importation
 $WPFImportImportSelectButton.Add_click( { select-iso })
 
-#Button to import content from iso
-$WPFImportImportButton.Add_click( {import-iso})
+#Button to import content from an ISO or a download
+$WPFImportImportButton.Add_click( {start-import})
+
+#Choose between an ISO and a download
+$WPFImportRBISO.Add_Click( { Set-ImportSource })
+$WPFImportRBDownload.Add_Click( { Set-ImportSource })
+$WPFImportCBDownloadLanguage.Add_SelectionChanged( { Update-DownloadStatus })
+$WPFImportCBDownloadEdition.Add_SelectionChanged( { Update-DownloadStatus })
 
 #Combo Box dynamic change for Winver combo box
 $WPFImportOtherCBWinOS.add_SelectionChanged({update-importverCB})

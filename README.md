@@ -10,6 +10,7 @@ Manager.
 
 ## What it can do
 
+- Download the latest Windows 11 from Microsoft, or import an ISO
 - Apply Windows, .NET and OneDrive updates
 - Add language packs, Features on Demand and .NET 3.5, and set the default language
 - Reinstall the built-in apps after adding languages, and remove apps you don't want
@@ -41,7 +42,7 @@ Install it outside a clone of this repository, so that images and updates stay o
 
 ## Build an image
 
-1. **Import WIM + .Net:** import a Windows ISO.
+1. **Import WIM + .Net:** download the latest Windows 11, or import a Windows ISO.
 2. **Source WIM:** choose the imported WIM and edition.
 3. **Update Catalog:** choose the Windows version and download updates.
 4. Choose your options on the other tabs.
@@ -55,6 +56,7 @@ C:\WIMWitch\WIMWitch.ps1 -auto -autofile C:\WIMWitch\Configs\MyBuild.xml
 
 ## More information
 
+- [Importing Windows](docs/Import-Windows.md)
 - [Language packs, Features on Demand and Inbox Apps](docs/LP-FoD-Import.md)
 - [App removal lists](docs/Appx-Removal.md)
 - [Changelog](CHANGELOG.md)

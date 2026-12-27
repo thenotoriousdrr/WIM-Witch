@@ -104,6 +104,7 @@ Describe 'Patch Paladin loading' {
 Describe 'Installing and updating Patch Paladin' {
     BeforeAll {
         function Find-Module { param($Name, $Repository, $ErrorAction) }
+        function Get-PSRepository { param($Name, $ErrorAction) }
         function Install-Module { param($Name, $RequiredVersion, $Repository, $Scope, [switch]$Force, $ErrorAction) }
         function Show-CustomizationWarning { param($Text, $Title) }
     }
@@ -122,6 +123,7 @@ Describe 'Installing and updating Patch Paladin' {
         $script:newModule = 'function Get-PaladinUpdate {}'
         Mock Update-Log {}
         Mock Find-Module { [pscustomobject]@{ Version = '1.2.0' } }
+        Mock Get-PSRepository { [pscustomobject]@{ Name = 'PSGallery' } }
         Mock Install-Module { New-TestModule (Join-Path $env:PSModulePath "PatchPaladin\$RequiredVersion") $RequiredVersion $script:newModule }
         Mock Show-CustomizationWarning {}
     }
@@ -186,6 +188,27 @@ Describe 'Installing and updating Patch Paladin' {
             Should -Invoke Show-CustomizationWarning -Times 1 -Exactly
             Should -Invoke Update-Log -Times 1 -Exactly -ParameterFilter { $Class -eq 'Error' -and $Data -like 'Patch Paladin was not installed or updated.*' }
         }
+    }
+
+    It 'explains why the Gallery check failed; registered=<Registered>' -ForEach @(
+        @{ Registered = $true; Expected = '*organization blocks the Gallery*offline*'; Unexpected = '*Register-PSRepository*' }
+        @{ Registered = $false; Expected = '*Register-PSRepository -Default*'; Unexpected = '*internet connection*' }
+    ) {
+        Mock Find-Module { throw 'offline' }
+        if (-not $Registered) { Mock Get-PSRepository {} }
+        Update-PatchPaladin -ShowPopup
+        Should -Invoke Show-CustomizationWarning -Times 1 -Exactly -ParameterFilter { $Text -like $Expected -and $Text -notlike $Unexpected }
+        Should -Invoke Update-Log -Times 1 -Exactly -ParameterFilter { $Class -eq 'Warning' -and $Data -like $Expected }
+    }
+
+    It 'suggests copying the module only when no copy is installed; installed=<Installed>' -ForEach @(
+        @{ Installed = $false; Times = 1 }
+        @{ Installed = $true; Times = 0 }
+    ) {
+        if ($Installed) { New-TestModule (Join-Path $env:PSModulePath 'PatchPaladin\1.0.0') '1.0.0' }
+        Mock Install-Module { throw 'blocked' }
+        Update-PatchPaladin -ShowPopup
+        Should -Invoke Show-CustomizationWarning -Times $Times -Exactly -ParameterFilter { $Text -like '*copy it to C:\PatchPaladin*' }
     }
 
     It 'installs nothing when it is already current' {
