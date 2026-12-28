@@ -139,6 +139,23 @@ Describe 'Make It So from start to finish' {
         if ($Expected -like '*Check*') { Get-Content (Join-Path $script:WimRoot 'Mount\Windows\WIMWitch.log') | Should -Contain 'image check result' }
     }
 
+    It 'warns before the long save, and logs how long it took once it is done' {
+        Mock Dismount-WindowsImage { Add-Content (Join-Path $script:WimRoot 'logging\WIMWitch.log') '<save>' }
+        MakeItSo
+        $saved = @(Get-Content (Join-Path $script:WimRoot 'Completed\done.wim.log'))
+        $save = $saved.IndexOf('<save>')
+        $saved[$save - 2] | Should -Be 'Dismounting WIM file, committing changes'
+        $saved[$save - 1] | Should -BeLike '*can take over an hour*'
+        $saved[$save + 1] | Should -Be 'WIM dismounted'
+        $saved[$save + 2] | Should -Match '^Dismount time: 0 hours, 0 minutes, \d+ seconds$'
+    }
+
+    It 'does not log a dismount time when the save fails' {
+        Mock Dismount-WindowsImage { throw 'save failed' }
+        MakeItSo
+        Get-Content (Join-Path $script:WimRoot 'logging\WIMWitch.log') | Where-Object { $_ -like 'Dismount time*' } | Should -BeNullOrEmpty
+    }
+
     It 'includes the total build time in the log saved with the finished WIM' {
         MakeItSo
         $saved = Get-Content (Join-Path $script:WimRoot 'Completed\done.wim.log')

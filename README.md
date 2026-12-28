@@ -48,6 +48,10 @@ Install it outside a clone of this repository, so that images and updates stay o
 4. Choose your options on the other tabs.
 5. **Make It So:** name the new WIM, then click **Make it so!**
 
+The window doesn't respond during a build. Saving the WIM near the end can take over an hour
+by itself, so don't close WIM Witch or restart the PC. The build is finished when the log says
+"Job's done."
+
 To run a saved config without the window:
 
 ```powershell

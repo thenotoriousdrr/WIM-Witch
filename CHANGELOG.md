@@ -10,7 +10,7 @@ Not released yet.
 - Support for downloading Win11 24H2, 25H2 and 26H2 updates (x64 only)
 - Cumulative updates include all required checkpoint updates and are validated before being applied
 - Added component cleanup after Windows updates to reduce WIM size
-- Added the total build time to the log
+- Added the total build time and dismount time to the log, and a warning that saving the WIM can take over an hour
 - Added an image check before the WIM is saved, with a report in the target folder. Command line builds that don't pass exit with code 1
 - Check for updates when running now works with Patch Paladin, and stops the build if the check fails
 - Added the name of each downloaded update file, Patch Paladin warnings, and other messages that only showed in the console, to the log
